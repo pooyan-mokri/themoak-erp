@@ -28,6 +28,16 @@ export const maxDuration = 30;
 //   ERP_SITE_API_SECRET — the website's key: only the four actions below.
 // They must differ. If both hold the same value the caller gets the full key.
 const SITE_GET_ACTIONS = ['warehouses', 'stock'];
+
+/** A consignment sale a partner still owes us for: what erp_settlements lists and erp_summary counts. */
+const PENDING_SETTLEMENT = {
+  paymentStatus: { in: ['UNPAID', 'PARTIAL'] },
+  status: { not: 'CANCELLED' },
+  customer: { warehouses: { some: { isVirtual: true } } },
+  siteReference: null, // website orders are settled on the website, never with a partner
+  // A POS sale to a partner is an ordinary receivable, not a settlement (src/lib/consignment-amounts.ts).
+  ...CONSIGNMENT_ORDER,
+} satisfies Prisma.OrderWhereInput;
 const SITE_POST_ACTIONS = ['createSale', 'setSaleStatus'];
 
 /** The owner's full key, the website's key, or a person's own key (src/lib/api-keys.ts). */
@@ -151,9 +161,12 @@ async function getAction(req: NextRequest, key: ApiKey) {
           else costs += entry.amount;
         }
 
-        const pendingOrders = await prisma.order.count({
-          where: { paymentStatus: { in: ['UNPAID', 'PARTIAL'] }, status: { not: 'CANCELLED' } },
-        });
+        // The same orders erp_settlements lists. Every other unpaid order is an
+        // ordinary receivable, counted apart so the two numbers never disagree.
+        const [pendingSettlements, unpaidOrders] = await Promise.all([
+          prisma.order.count({ where: PENDING_SETTLEMENT }),
+          prisma.order.count({ where: { paymentStatus: { in: ['UNPAID', 'PARTIAL'] }, status: { not: 'CANCELLED' } } }),
+        ]);
         return NextResponse.json({
           totalBalanceToman: totalToman,
           ...(missingRates.length > 0 && { missingRates }),
@@ -163,7 +176,8 @@ async function getAction(req: NextRequest, key: ApiKey) {
             expense: costs,
             profit: revenue - costs,
           },
-          pendingSettlements: pendingOrders,
+          pendingSettlements,
+          unpaidOrders,
         });
       }
 
@@ -195,14 +209,7 @@ async function getAction(req: NextRequest, key: ApiKey) {
       // ── تسویه‌های در انتظار (امانت) ──────────────────────────────────────────
       case 'settlements': {
         const orders = await prisma.order.findMany({
-          where: {
-            paymentStatus: { in: ['UNPAID', 'PARTIAL'] },
-            status: { not: 'CANCELLED' },
-            customer: { warehouses: { some: { isVirtual: true } } },
-            siteReference: null, // website orders are settled on the website, never with a partner
-            // A POS sale to a partner is an ordinary receivable, not a settlement (src/lib/consignment-amounts.ts).
-            ...CONSIGNMENT_ORDER,
-          },
+          where: PENDING_SETTLEMENT,
           include: {
             customer: { select: { name: true } },
             // Returned and exchanged units are neither owed nor charged commission.

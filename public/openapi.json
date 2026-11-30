@@ -217,7 +217,8 @@
               "profit": { "type": "number" }
             }
           },
-          "pendingSettlements": { "type": "integer" }
+          "pendingSettlements": { "type": "integer", "description": "Consignment sales a partner still owes; the orders the settlements action lists" },
+          "unpaidOrders": { "type": "integer", "description": "Every order not cancelled and not fully paid, settlements included" }
         }
       },
       "AccountsResponse": {
