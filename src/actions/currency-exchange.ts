@@ -9,6 +9,7 @@ import { checkPermission, getCurrentRole, requirePermission } from '@/lib/access
 import { DUPLICATE_REQUEST_MESSAGE, isDuplicateRequest, readRequestId } from '@/lib/request-id';
 import { randomUUID } from 'node:crypto';
 import { readEntryDate } from '@/lib/entry-date';
+import { bankCheckLock } from '@/lib/bank-check-lock';
 
 // --- Schemas ---
 
@@ -423,6 +424,14 @@ export async function updateCurrencyExchange(input: {
     await prisma.$transaction(async (tx: any) => {
       const found = await loadExchange(tx, input.id);
       const existing = await lockLegs(tx, found);
+      // Legs a bank check confirmed keep their amounts and their accounts (src/lib/bank-check-lock.ts).
+      const next = validatedFields.data;
+      const same = (leg: ExchangeRow | undefined, accountId: string, amount: number) =>
+        !!leg && leg.accountId === accountId && Math.abs(Number(leg.amount) - amount) < 0.005;
+      if (!same(existing.source, next.sourceAccountId, next.sourceAmount) || !same(existing.target, next.targetAccountId, next.targetAmount)) {
+        const locked = await bankCheckLock(tx, [existing.source?.id, existing.target?.id]);
+        if (locked) throw new ExchangeRefusal(locked);
+      }
       await reverseLeg(tx, existing.source);
       await reverseLeg(tx, existing.target);
       await applyExchange(tx, validatedFields.data, found.groupId ?? randomUUID(), existing);
@@ -449,6 +458,8 @@ export async function deleteCurrencyExchange(id: string) {
       // Locked first: a second delete of the same exchange waits, then finds the
       // legs gone and is refused before it reverses anything.
       const existing = await lockLegs(tx, await loadExchange(tx, id));
+      const locked = await bankCheckLock(tx, [existing.source?.id, existing.target?.id]);
+      if (locked) throw new ExchangeRefusal(locked);
       await reverseLeg(tx, existing.source);
       await reverseLeg(tx, existing.target);
       const ids = [existing.source?.id, existing.target?.id].filter(Boolean) as string[];

@@ -15,6 +15,7 @@ import {
 } from '@/actions/consignment';
 import { getConsignmentCommissionsReport } from '@/actions/consignment-commissions';
 import { getConsignmentReport } from '@/actions/consignment-reports';
+import { getProfitLossReport } from '@/actions/reports';
 import { CHANNELS_FIELD } from '@/lib/consignment-channels';
 import { WEBSITE_ORDER_LOCKED } from '@/lib/site-sale-data';
 import { NOT_CONSIGNMENT_MESSAGE, consignmentSplit } from '@/lib/consignment-amounts';
@@ -100,6 +101,23 @@ const expenses = async (category: string) =>
   (await prisma.transaction.findMany({ where: { category }, orderBy: { createdAt: 'asc' } })).map((row: any) => Number(row.amount));
 
 // --- recording what the partner sold ---
+
+test('the commission comes off the profit once: the partner pays the sale less its commission, and that payment is the revenue', async () => {
+  const w = await world();
+  // 4 frames sold in the partner's shop at 35%: 4,000,000 sold, 1,400,000 kept, 2,600,000 paid to us.
+  assert.equal((await report(w, 4, { channel: 'حضوری' })).success, true);
+  const order = await prisma.order.findFirstOrThrow();
+  assert.equal((await paySettlement(undefined, form({ orderId: order.id, accountId: w.bank.id, paymentDate: DAY }))).success, true);
+  assert.equal(await balanceOf(w.bank.id), 1_000_000 + 4 * PRICE * 0.65);
+  assert.deepEqual(await expenses('CONSIGNMENT_COMMISSION'), [4 * PRICE * 0.35]);
+
+  const { summary, expensesByCategory } = await getProfitLossReport(new Date('2026-01-01T00:00:00Z'), new Date('2027-12-31T23:59:59Z'));
+  assert.deepEqual(
+    [summary.income, summary.cogs, summary.operatingExpenses, summary.netProfit],
+    [4 * PRICE * 0.65, 4 * COST, 0, 4 * PRICE * 0.65 - 4 * COST],
+  );
+  assert.deepEqual(expensesByCategory, {});
+});
 
 test('a report books the order net of the commission, the commission at the rate of the day, COGS, SALE movements and stock', async () => {
   const w = await world();

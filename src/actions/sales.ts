@@ -15,6 +15,7 @@ import { revalidatePath } from 'next/cache';
 import { prisma } from '@/lib/prisma';
 import { restoreOrderItemStock } from '@/lib/restore-warehouse';
 import { balanceEffect } from '@/lib/balance-reconciliation';
+import { bankCheckLock } from '@/lib/bank-check-lock';
 import { WEBSITE_ORDER_LOCKED, readSiteOrderData } from '@/lib/site-sale-data';
 import { kickSiteHook } from '@/lib/site-hook';
 import { checkPermission, getCurrentRole, hasPermission, requirePermission } from '@/lib/access';
@@ -832,6 +833,9 @@ export async function cancelOrder(orderId: string, expectedMoneyRowIds?: string[
           },
         });
       }
+      // A payment a bank check confirmed stays (src/lib/bank-check-lock.ts).
+      const locked = await bankCheckLock(tx, moneyRows.filter((row) => movesBalance(row)).map((row) => row.id));
+      if (locked) throw new Error(locked);
       const deleted = await tx.transaction.deleteMany({ where: { id: { in: moneyRows.map((row) => row.id) } } });
       if (deleted.count !== moneyRows.length) {
         throw new Error('پرداخت‌های این سفارش هم‌زمان تغییر کرد؛ دوباره تلاش کنید.');

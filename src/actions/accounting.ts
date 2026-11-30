@@ -14,6 +14,7 @@ import { DUPLICATE_REQUEST_MESSAGE, isDuplicateRequest, readRequestId } from '@/
 import { INVALID_RECEIPT_MESSAGE, readReceiptRef } from '@/lib/receipt-ref';
 import { JOURNAL_MAX_ROWS } from '@/lib/journal-export';
 import { profitAmount, profitLine } from '@/lib/profit-rows';
+import { bankCheckLock } from '@/lib/bank-check-lock';
 import { readEntryDate } from '@/lib/entry-date';
 import { COGS_LABEL, cogsSourceLabel } from '@/lib/cogs';
 import { SALE_LINE_INCLUDE, netLineSale } from '@/lib/product-sales';
@@ -664,6 +665,9 @@ export async function deleteExpense(id: string): Promise<ActionResult> {
       // currency — balanceEffect replays the same rule the reconciliation
       // report uses, so the two can never disagree.
       if (movedBalance(expense)) {
+        // A row a bank check confirmed stays (src/lib/bank-check-lock.ts).
+        const locked = await bankCheckLock(tx, [id]);
+        if (locked) throw new ExpenseRefusal(locked);
         await tx.account.update({
           where: { id: expense.accountId },
           data: { balance: { increment: new Prisma.Decimal(-balanceEffect(expense as any)) } },
@@ -761,6 +765,13 @@ export async function updateExpense(input: z.infer<typeof UpdateExpenseSchema>):
 
         const { amount: amountInAccountCurrency, rate: accountRate } =
           currency === account.currency ? { amount, rate } : await inAccountCurrency(tx, account, newAmountInToman);
+
+        // A row a bank check confirmed keeps its amount and its account
+        // (src/lib/bank-check-lock.ts); its date, category and description do not move money.
+        if (targetAccountId !== existing.accountId || Math.abs(amountInAccountCurrency - Number(existing.amount)) > 0.005) {
+          const locked = await bankCheckLock(tx, [id]);
+          if (locked) throw new Error(locked);
+        }
 
         if (Number(account.balance) < amountInAccountCurrency) {
           throw new Error(`موجودی حساب "${account.name}" کافی نیست. موجودی فعلی: ${Number(account.balance).toLocaleString('fa-IR')} ${account.currency}`);
@@ -1867,7 +1878,17 @@ export async function updateInternalTransfer(input: {
   try {
     await prisma.$transaction(async (tx: any) => {
       const existing = await loadTransfer(tx, id);
-      for (const leg of await lockTransferLegs(tx, [existing.from, existing.to])) {
+      const legs = await lockTransferLegs(tx, [existing.from, existing.to]);
+      // Legs a bank check confirmed keep their amount and their accounts (src/lib/bank-check-lock.ts).
+      const sameMoney =
+        existing.from?.accountId === fromAccountId &&
+        existing.to?.accountId === toAccountId &&
+        legs.every((leg) => Math.abs(Number(leg.amount) - amount) < 0.005);
+      if (!sameMoney) {
+        const locked = await bankCheckLock(tx, legs.map((leg) => leg.id));
+        if (locked) throw new TransferRefusal(locked);
+      }
+      for (const leg of legs) {
         await reverseTransferLeg(tx, leg);
       }
 
@@ -1932,6 +1953,8 @@ export async function deleteInternalTransfer(id: string): Promise<ActionResult> 
     await prisma.$transaction(async (tx: any) => {
       const existing = await loadTransfer(tx, id);
       const legs = await lockTransferLegs(tx, [existing.from, existing.to]);
+      const locked = await bankCheckLock(tx, legs.map((leg) => leg.id));
+      if (locked) throw new TransferRefusal(locked);
       for (const leg of legs) await reverseTransferLeg(tx, leg);
       const { count } = await tx.transaction.deleteMany({ where: { id: { in: legs.map((leg) => leg.id) } } });
       if (count !== legs.length) {
