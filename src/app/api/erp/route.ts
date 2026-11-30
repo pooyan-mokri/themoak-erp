@@ -151,8 +151,16 @@ async function getAction(req: NextRequest, key: ApiKey) {
           else costs += entry.amount;
         }
 
+        // The orders `settlements` lists: unpaid consignment orders of a partner,
+        // not every unpaid order (a POS sale on credit is not a settlement).
         const pendingOrders = await prisma.order.count({
-          where: { paymentStatus: { in: ['UNPAID', 'PARTIAL'] }, status: { not: 'CANCELLED' } },
+          where: {
+            paymentStatus: { in: ['UNPAID', 'PARTIAL'] },
+            status: { not: 'CANCELLED' },
+            customer: { warehouses: { some: { isVirtual: true } } },
+            siteReference: null,
+            ...CONSIGNMENT_ORDER,
+          },
         });
         return NextResponse.json({
           totalBalanceToman: totalToman,
