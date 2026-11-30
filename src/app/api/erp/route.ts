@@ -37,7 +37,7 @@ const PENDING_SETTLEMENT = {
   siteReference: null, // website orders are settled on the website, never with a partner
   // A POS sale to a partner is an ordinary receivable, not a settlement (src/lib/consignment-amounts.ts).
   ...CONSIGNMENT_ORDER,
-} satisfies Prisma.OrderWhereInput;
+} satisfies NonNullable<Parameters<typeof prisma.order.findMany>[0]>['where'];
 const SITE_POST_ACTIONS = ['createSale', 'setSaleStatus'];
 
 /** The owner's full key, the website's key, or a person's own key (src/lib/api-keys.ts). */
