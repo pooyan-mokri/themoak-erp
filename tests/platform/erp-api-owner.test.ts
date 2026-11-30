@@ -127,3 +127,32 @@ test('loans, search, accounts and transactions read what is stored, for the full
     assert.equal((await get(`action=${action}`, 'wrong')).status, 401, action);
   }
 });
+
+test('transactions by account: an id or a whole name is that one account; a part matches by name', async () => {
+  await seed();
+  const novin = await prisma.account.create({ data: { name: 'اقتصاد نوین', type: 'BANK', currency: 'TOMAN', balance: 0 } });
+  const dehghani = await prisma.account.create({ data: { name: 'اقتصاد نوین - دهقانی', type: 'BANK', currency: 'TOMAN', balance: 0 } });
+  for (const [account, amount] of [[novin, 1_000], [dehghani, 2_000]] as const) {
+    await prisma.transaction.create({ data: { type: 'INCOME', amount, amountInToman: amount, currency: 'TOMAN', accountId: account.id, description: 'واریز' } });
+  }
+  const amounts = async (query: string) =>
+    (await get(`action=transactions&account=${encodeURIComponent(query)}`)).body.transactions.map((t: any) => t.amount).sort();
+  assert.deepEqual(await amounts('اقتصاد نوین'), [1_000], 'the whole name is that account, not the other one holding it');
+  assert.deepEqual(await amounts(novin.id), [1_000]);
+  assert.deepEqual(await amounts(dehghani.id), [2_000]);
+  assert.deepEqual(await amounts('دهقانی'), [2_000]);
+  assert.deepEqual(await amounts('اقتصاد'), [1_000, 2_000], 'a part no account has whole still matches every name holding it');
+});
+
+test('summary counts as pending settlements exactly the orders settlements lists, and other unpaid orders apart', async () => {
+  const { shop, a, customer } = await seed();
+  // An ordinary sale not yet paid: a receivable, not a partner's settlement.
+  await prisma.order.create({
+    data: { customerId: customer.id, totalAmount: 3_000, paidAmount: 0, paymentStatus: 'UNPAID', items: { create: [{ productId: a.id, quantity: 1, price: 3_000, warehouseId: shop.id }] } },
+  });
+  const settlements = await get('action=settlements');
+  const summary = await get('action=summary');
+  assert.equal(summary.body.pendingSettlements, settlements.body.length);
+  assert.equal(summary.body.pendingSettlements, 0);
+  assert.equal(summary.body.unpaidOrders, 1);
+});
