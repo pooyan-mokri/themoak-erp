@@ -1,4 +1,4 @@
-name: tmp-build-main
+name: tmp-build-fix
 on:
   push:
     branches: [claude/tmp-run-tests]
@@ -8,7 +8,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: main
+          ref: claude/fix-settlement-type
       - uses: actions/setup-node@v4
         with:
           node-version: 22
