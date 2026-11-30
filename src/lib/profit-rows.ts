@@ -90,6 +90,22 @@ export const CAPITALISED_CATEGORIES: readonly string[] = [
 export const RENT_DEPOSIT_CATEGORY = 'ودیعه اجاره';
 export const RENT_DEPOSIT_RETURN_CATEGORY = 'بازگشت ودیعه';
 
+/**
+ * A consignment partner's commission («کمیسیون همکار امانی», a non-cash
+ * EXPENSE row booked with the partner's sales report,
+ * src/actions/consignment.ts). The partner keeps its commission and pays us
+ * the rest, and only that payment is booked as revenue (paySettlement), so the
+ * commission is already out of revenue: counted as an expense too, it would
+ * come off the profit twice. It stays in the journal as a record of what the
+ * partner kept.
+ */
+export const CONSIGNMENT_COMMISSION_CATEGORY = 'CONSIGNMENT_COMMISSION';
+
+/** True for a partner's commission, which revenue is already net of (see above). */
+export function isPartnerCommission(row: ProfitRow): boolean {
+  return row.category === CONSIGNMENT_COMMISSION_CATEGORY;
+}
+
 /** Cost of goods sold, at product cost: consignment sales and POS sales book it. */
 export const COGS_CATEGORY = 'COGS';
 
@@ -142,7 +158,7 @@ export function isRentDeposit(row: ProfitRow): boolean {
  */
 export function profitLine(row: ProfitRow): 'revenue' | 'cogs' | 'expense' | null {
   if (row.type !== 'INCOME' && row.type !== 'EXPENSE') return null;
-  if (isNonOperating(row) || isCapitalised(row) || isRentDeposit(row)) return null;
+  if (isNonOperating(row) || isCapitalised(row) || isRentDeposit(row) || isPartnerCommission(row)) return null;
   if (row.type === 'INCOME') return 'revenue';
   return row.category === COGS_CATEGORY ? 'cogs' : 'expense';
 }
