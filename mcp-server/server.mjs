@@ -20,7 +20,7 @@
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 
-const VERSION = '2.1.0';
+const VERSION = '2.1.1';
 
 const BASE = (process.env.ERP_API_URL ?? '').trim().replace(/\/+$/, '');
 const KEY = (process.env.ERP_API_KEY || process.env.ERP_API_SECRET || '').trim();
@@ -93,7 +93,7 @@ const TOOLS = [
     action: 'summary',
     method: 'GET',
     description:
-      'Get a financial overview of the ERP: total balance across all accounts, last-30-day income/expense/profit, and number of pending settlements.',
+      'Get a financial overview of the ERP: total balance across all accounts, last-30-day income/expense/profit, pendingSettlements (the consignment sales erp_settlements lists) and unpaidOrders (every unpaid or part-paid order, those included).',
     inputSchema: none,
   },
   {

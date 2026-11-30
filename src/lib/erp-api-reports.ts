@@ -121,10 +121,17 @@ export function listTransactions(client: any, params: URLSearchParams): Promise<
     if (type && !TRANSACTION_TYPES.includes(type)) throw new Refusal('type باید INCOME، EXPENSE، TRANSFER یا ADJUSTMENT باشد.');
     const account = (params.get('account') ?? '').trim();
     const category = (params.get('category') ?? '').trim();
+    // An id or a whole name means that one account, never every account whose
+    // name holds it («اقتصاد نوین» is not «اقتصاد نوین - دهقانی»); only a name
+    // that no account has whole is matched as a part.
+    const exact = account
+      ? await client.account.findFirst({ where: { OR: [{ id: account }, { name: { equals: account, mode: 'insensitive' } }] }, select: { id: true } })
+      : null;
     const where = {
       ...(period.where && { date: period.where }),
       ...(type && { type }),
-      ...(account && { account: { OR: [{ id: account }, { name: { contains: account, mode: 'insensitive' } }] } }),
+      ...(account &&
+        (exact ? { accountId: exact.id } : { account: { name: { contains: account, mode: 'insensitive' } } })),
       ...(category && { category: { contains: category, mode: 'insensitive' } }),
     };
     const [total, sums, rows] = await Promise.all([
