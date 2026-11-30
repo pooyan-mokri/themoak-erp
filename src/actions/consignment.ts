@@ -11,6 +11,7 @@ import { WEBSITE_ORDER_LOCKED } from '@/lib/site-sale-data';
 import { kickSiteHook } from '@/lib/site-hook';
 import { checkPermission, getCurrentRole, hasPermission, requirePermission } from '@/lib/access';
 import { balanceEffect, inAccountCurrency } from '@/lib/balance-reconciliation';
+import { bankCheckLock } from '@/lib/bank-check-lock';
 import { DUPLICATE_REQUEST_MESSAGE, isDuplicateRequest, readRequestId } from '@/lib/request-id';
 import { INVALID_RECEIPT_MESSAGE, readReceiptRef } from '@/lib/receipt-ref';
 import { effectiveQuantity } from '@/lib/return-math';
@@ -1231,6 +1232,9 @@ export async function deleteConsignmentOrder(
       if (!isAdmin && moneyRows.some(movedCash)) {
         throw new Error('دسترسی غیرمجاز — این فاکتور پرداخت یا بازپرداخت ثبت‌شده دارد و فقط مدیر سیستم می‌تواند آن را حذف کند.');
       }
+      // A payment a bank check confirmed stays (src/lib/bank-check-lock.ts).
+      const locked = await bankCheckLock(tx, moneyRows.filter(movedCash).map((trx: any) => trx.id));
+      if (locked) throw new Error(locked);
       for (const trx of moneyRows) {
         // Undo exactly what the row did to its account, in the account's currency.
         if (movedCash(trx)) {
