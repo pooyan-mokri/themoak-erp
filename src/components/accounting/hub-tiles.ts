@@ -53,6 +53,7 @@ export const HUB_TILES: HubTile[] = [
   { href: '/dashboard/accounting/currency-exchange', eyebrow: 'خرید و فروش ارز', title: 'معامله ارز', subtitle: 'خرید و فروش ارز بین حساب‌های مختلف', icon: Coins, group: 'entry' },
   { href: '/dashboard/accounting/exchange-rates', eyebrow: 'نرخ ارز', title: 'مدیریت نرخ ارز', subtitle: 'بروزرسانی نرخ تبدیل ارزها', icon: DollarSign, group: 'books' },
   { href: '/dashboard/accounting/reports', eyebrow: 'گزارش‌های مالی', title: 'گزارش‌ها', subtitle: 'صورت سود و زیان و ترازنامه', icon: Calculator, group: 'books' },
+  { href: '/dashboard/accounting/expenses', eyebrow: 'هزینه‌ها', title: 'فهرست هزینه‌ها', subtitle: 'همهٔ هزینه‌های ثبت‌شده، با بازهٔ تاریخ، جستجو و ویرایش', icon: Receipt, group: 'books' },
   { href: '/dashboard/accounting/transactions', eyebrow: 'دفتر روزنامه', title: 'تراکنش‌ها', subtitle: 'مشاهده تمام تراکنش‌های مالی', icon: BookOpen, group: 'books' },
   { href: '/dashboard/accounting/reconciliation', eyebrow: 'مغایرت‌گیری حساب‌ها', title: 'بررسی و اصلاح', subtitle: 'مقایسه موجودی ثبت‌شده با جمع تراکنش‌ها و اصلاح آن', icon: Scale, group: 'books' },
   { href: '/dashboard/accounting/ar-aging', eyebrow: 'طلب از مشتریان', title: 'حساب‌های دریافتنی', subtitle: 'گزارش سنی مطالبات و مشتریان بدهکار', icon: TrendingUp, group: 'books' },
