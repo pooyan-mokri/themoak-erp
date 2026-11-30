@@ -214,3 +214,25 @@ test('exchange rates carry no balance: stock and finance viewers read them, othe
     assert.deepEqual(await getLatestExchangeRates(), [], String(role));
   }
 });
+
+test('the expenses page reaches every expense of the period asked for, not only the newest hundred', async () => {
+  await prisma.account.create({ data: { id: 'till', name: 'صندوق', type: 'CASH', currency: 'TOMAN', balance: 0 } });
+  const row = (id: string, date: Date) => ({
+    id, type: 'EXPENSE' as const, amount: 1_000, amountInToman: 1_000, currency: 'TOMAN' as const, accountId: 'till', category: 'Office', description: id, date,
+  });
+  const today = new Date();
+  const old = new Date(today);
+  old.setMonth(old.getMonth() - 7);
+  await prisma.transaction.createMany({ data: [...Array.from({ length: 120 }, (_, i) => row(`recent-${i}`, today)), row('petty-cash-of-tir', old)] });
+  const ids = async (searchParams?: Record<string, string>) =>
+    propsOf(await ExpensesPage(searchParams && { searchParams: Promise.resolve(searchParams) }), ExpenseList).expenses.map((e: any) => e.id);
+
+  // Without a period: the last three months, all 120 of them.
+  const recent = await ids();
+  assert.equal(recent.length, 120);
+  assert.equal(recent.includes('petty-cash-of-tir'), false);
+  // The whole history, and the old expense by its own day.
+  assert.equal((await ids({ all: '1' })).length, 121);
+  const day = old.toLocaleDateString('en-CA', { timeZone: 'Asia/Tehran' });
+  assert.deepEqual(await ids({ from: day, to: day }), ['petty-cash-of-tir']);
+});

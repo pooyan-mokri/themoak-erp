@@ -1,19 +1,31 @@
 
 import { getAccounts } from '@/actions/accounting';
-import { ExpenseForm } from '@/components/accounting/expense-form';
 import { ExpenseList } from '@/components/accounting/expense-list';
 import { prisma } from '@/lib/prisma';
 import { getCurrentRole, hasPermission, requireRouteAccess } from '@/lib/access';
+import { can } from '@/lib/permissions';
+import { isDay, tehranDayEnd, tehranDayStart } from '@/lib/tehran-day';
+
+/** Without a period the list shows the last three months, as the journal does; «همهٔ تاریخچه» asks for everything. */
+const DEFAULT_MONTHS = 3;
+/** The most rows one period sends to the browser; a longer period is narrowed by its dates. */
+const MAX_ROWS = 3000;
+
+type Range = { from?: string; to?: string };
 
 // COGS and gift rows are valued at product cost (the same rule as getTransactions).
 const COST_CATEGORIES = ['COGS', 'Marketing - Gift', 'Marketing/Gift'];
 
-async function getExpenses() {
+async function getExpenses(range: Range) {
   try {
+    // A period of calendar days is Tehran's days (src/lib/tehran-day.ts), «to» included whole.
+    const from = range.from && isDay(range.from) ? tehranDayStart(range.from) : undefined;
+    const to = range.to && isDay(range.to) ? tehranDayEnd(range.to) : undefined;
     const canSeeCost = await hasPermission('cost.view');
     const expenses = await prisma.transaction.findMany({
       where: {
         type: 'EXPENSE',
+        ...(from || to ? { date: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {}),
         // Exclude purchase-related expenses, payroll, and other non-expense transactions
         // Only show actual expenses (marketing, office, rent, etc.)
         NOT: {
@@ -31,7 +43,7 @@ async function getExpenses() {
         marketingGift: { select: { id: true } },
       },
       orderBy: { date: 'desc' },
-      take: 100 // Increased limit for better filtering
+      take: MAX_ROWS,
     });
 
     // The row stays listed; a role without cost.view gets no amount for a COGS or gift row.
@@ -74,19 +86,28 @@ async function getExpenses() {
   }
 }
 
-export default async function ExpensesPage() {
+export default async function ExpensesPage({
+  searchParams,
+}: {
+  searchParams?: Promise<{ from?: string; to?: string; all?: string }>;
+} = {}) {
   await requireRouteAccess('/dashboard/accounting');
-  const accounts = await getAccounts();
-  const expenses = await getExpenses();
-  const isAdmin = (await getCurrentRole()) === 'ADMIN';
+  const { from, to, all } = (await searchParams) ?? {};
+  const defaultFrom = new Date();
+  defaultFrom.setMonth(defaultFrom.getMonth() - DEFAULT_MONTHS);
+  const range: Range = all === '1' ? {} : { from: from ?? (to ? undefined : defaultFrom.toISOString().slice(0, 10)), to };
+
+  const [accounts, expenses, role] = await Promise.all([getAccounts(), getExpenses(range), getCurrentRole()]);
 
   return (
-    <div className="space-y-6">
-      <h1 className="text-3xl font-bold tracking-tight">مدیریت هزینه‌ها</h1>
-      <div className="grid gap-6 md:grid-cols-2">
-        <ExpenseForm accounts={accounts} />
-        <ExpenseList expenses={expenses} isAdmin={isAdmin} accounts={accounts} />
-      </div>
-    </div>
+    <ExpenseList
+      expenses={expenses}
+      isAdmin={role === 'ADMIN'}
+      canRecord={can(role, 'finance.manage')}
+      accounts={accounts}
+      range={{ from: range.from, to: range.to, all: all === '1' }}
+      truncated={expenses.length >= MAX_ROWS}
+      maxRows={MAX_ROWS}
+    />
   );
 }
