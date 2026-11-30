@@ -1,37 +1,24 @@
-name: tmp-run-tests-focused
+name: tmp-build-main
 on:
   push:
     branches: [claude/tmp-run-tests]
 jobs:
-  test:
-    strategy:
-      fail-fast: false
-      matrix:
-        ref: [claude/settlements-summary-and-account-filter, main]
+  build:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: erp_test
-        ports: ['5432:5432']
-        options: >-
-          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
-    env:
-      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/erp_test
-      TZ: UTC
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ matrix.ref }}
+          ref: main
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npx prisma db push --skip-generate
-      - run: npx tsx --tsconfig tests/tsconfig.json --test --test-concurrency=1 --test-timeout=120000 tests/platform/erp-api-owner.test.ts tests/platform/connector.test.ts tests/platform/site-integration.test.ts tests/sales/erp-api-sales-report.test.ts tests/security/api-keys.test.ts tests/site/erp-api.test.ts 2>&1 | tee test.log; exit ${PIPESTATUS[0]}
-        timeout-minutes: 15
-      - if: always()
-        run: grep -E '^not ok|^# (tests|pass|fail)' test.log || true
+      - run: npx tsc --noEmit 2>&1 | tee tsc.log; exit ${PIPESTATUS[0]}
+        continue-on-error: true
+      - run: npm run build 2>&1 | tee build.log; exit ${PIPESTATUS[0]}
+        env:
+          APP_ENV: production
+          DATABASE_URL: postgresql://x:x@localhost:5432/x
+          AUTH_SECRET: build-only-not-a-secret-000000000000
+        timeout-minutes: 20
