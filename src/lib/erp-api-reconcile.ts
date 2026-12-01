@@ -73,9 +73,10 @@ async function expenseRow(id: string) {
   };
 }
 
-async function log(action: string, details: string) {
+/** The line «${tag}: …» this call writes to the activity log, under the person's id; null outside a person's call. */
+function logLine(details: string) {
   const person = currentApiActor();
-  if (person) await logActivity(person.id, action, `${apiTag(person)}: ${details}`);
+  return person ? { id: person.id, text: `${apiTag(person)}: ${details}` } : null;
 }
 
 export async function reconcilePost(action: string, fields: any): Promise<Reply> {
@@ -93,7 +94,10 @@ export async function reconcilePost(action: string, fields: any): Promise<Reply>
       const result = await adjustAccountBalance({ accountId, targetBalance: target, note });
       if (!result.success) return refuse(422, result.message ?? 'refused');
       const after = await accountNow(accountId);
-      await log('API_ADJUST_BALANCE', `اصلاح موجودی «${before.name}» از ${Math.round(before.balance).toLocaleString('fa-IR')} به ${Math.round(target).toLocaleString('fa-IR')} — ${note}`);
+      {
+        const line = logLine(`اصلاح موجودی «${before.name}» از ${Math.round(before.balance).toLocaleString('fa-IR')} به ${Math.round(target).toLocaleString('fa-IR')} — ${note}`);
+        if (line) await logActivity(line.id, 'API_ADJUST_BALANCE', line.text);
+      }
       return { status: 200, body: { success: true, message: result.message, account: after, balanceBefore: before.balance, delta: (after?.balance ?? target) - before.balance } };
     }
 
@@ -106,7 +110,10 @@ export async function reconcilePost(action: string, fields: any): Promise<Reply>
       if (!account) return refuse(404, 'Account not found');
       const result = await recordBankCheck({ accountId, bankBalance, note: text(fields.note) });
       if (!result.success) return refuse(422, result.message ?? 'refused');
-      await log('API_BANK_CHECK', `ثبت موجودی بانک «${account.name}»: ${Math.round(bankBalance).toLocaleString('fa-IR')}`);
+      {
+        const line = logLine(`ثبت موجودی بانک «${account.name}»: ${Math.round(bankBalance).toLocaleString('fa-IR')}`);
+        if (line) await logActivity(line.id, 'API_BANK_CHECK', line.text);
+      }
       return { status: 200, body: { success: true, message: result.message, account, bankBalance, gap: account.balance - bankBalance } };
     }
 
@@ -135,7 +142,10 @@ export async function reconcilePost(action: string, fields: any): Promise<Reply>
       if (!result.success) return refuse(422, result.message ?? 'refused');
       const after = await expenseRow(id);
       const accounts = await Promise.all([...new Set([before.accountId, after?.accountId].filter(Boolean) as string[])].map(accountNow));
-      await log('API_UPDATE_EXPENSE', `ویرایش هزینه ${id}: ${changes.join('، ')}`);
+      {
+        const line = logLine(`ویرایش هزینه ${id}: ${changes.join('، ')}`);
+        if (line) await logActivity(line.id, 'API_UPDATE_EXPENSE', line.text);
+      }
       return { status: 200, body: { success: true, message: result.message, before, after, accounts } };
     }
 
@@ -148,7 +158,10 @@ export async function reconcilePost(action: string, fields: any): Promise<Reply>
       const result = await deleteExpense(id);
       if (!result.success) return refuse(422, result.message ?? 'refused');
       const account = before.accountId ? await accountNow(before.accountId) : null;
-      await log('API_DELETE_EXPENSE', `حذف هزینه ${id}: ${before.amount.toLocaleString('fa-IR')} — ${before.description ?? ''}`);
+      {
+        const line = logLine(`حذف هزینه ${id}: ${before.amount.toLocaleString('fa-IR')} — ${before.description ?? ''}`);
+        if (line) await logActivity(line.id, 'API_DELETE_EXPENSE', line.text);
+      }
       return { status: 200, body: { success: true, message: result.message, deleted: before, account } };
     }
 
