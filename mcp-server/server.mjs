@@ -14,13 +14,13 @@
  * `node mcp-server/embed.mjs`. A test fails while the two differ.
  *
  * Every tool is one action of the API. A key sees only the tools it may use: the ERP says which actions a
- * personal key's role allows (action=whoami), and the owner's full key has every action but the five that are
- * done in a user's name.
+ * personal key's role allows (action=whoami), and the owner's full key has every action but those done in a
+ * user's name (PERSONAL_ONLY below).
  */
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
 
-const VERSION = '2.1.1';
+const VERSION = '2.2.0';
 
 const BASE = (process.env.ERP_API_URL ?? '').trim().replace(/\/+$/, '');
 const KEY = (process.env.ERP_API_KEY || process.env.ERP_API_SECRET || '').trim();
@@ -527,10 +527,79 @@ const TOOLS = [
       required: ['order', 'title', 'amount'],
     },
   },
+
+  // ── تطبیق با بانک: فقط مدیر، با کلید شخصی (src/lib/erp-api-reconcile.ts) ──────
+  {
+    name: 'erp_adjust_balance',
+    action: 'adjustBalance',
+    method: 'POST',
+    description:
+      '«اصلاح موجودی» صفحهٔ تطبیق: موجودی یک حساب را به رقم بانک می‌رساند با یک سند ADJUSTMENT به تاریخ امروز و یک ثبت موجودی بانک. سود و زیان را تغییر نمی‌دهد. ' +
+      'بعد از آن، ردیف‌های قبلی آن حساب قفل تطبیق می‌خورند: مبلغ و حسابشان دیگر عوض نمی‌شود و حذف نمی‌شوند. پس آخر کار بزنید، وقتی همهٔ ردیف‌های واقعی ثبت یا اصلاح شده‌اند، و فقط برای اختلافی که توضیحش در note آمده. ' +
+      'targetBalance موجودی بانک است به ارز حساب، نه مقدار اختلاف. ' +
+      'پیش از ثبت، حساب، موجودی فعلی ERP، رقم هدف، اختلاف و note را برای کاربر بخوانید و تأییدش را بگیرید؛ بدون تأیید ثبت نکنید.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        accountId: { type: 'string', description: 'Account ID (from erp_accounts)' },
+        targetBalance: { type: 'number', description: "The bank's balance, in the account's currency" },
+        note: { type: 'string', description: 'چرا ERP با بانک فرق داشت (روی سند نوشته می‌شود)؛ الزامی' },
+      },
+      required: ['accountId', 'targetBalance', 'note'],
+    },
+  },
+  {
+    name: 'erp_bank_check',
+    action: 'bankCheck',
+    method: 'POST',
+    description:
+      '«ثبت موجودی بانک»: رقم صورت‌حساب بانک را کنار موجودی ERP نگه می‌دارد و هیچ چیز دیگری را تغییر نمی‌دهد. صفحهٔ تطبیق آخرین رقم و ردیف‌های بعد از آن را نشان می‌دهد. وقتی هنوز اختلاف هست و می‌خواهید ثبتش کنید بی‌آنکه ردیفی قفل شود، از این استفاده کنید.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        accountId: { type: 'string' },
+        bankBalance: { type: 'number', description: "The bank's balance, in the account's currency" },
+        note: { type: 'string' },
+      },
+      required: ['accountId', 'bankBalance'],
+    },
+  },
+  {
+    name: 'erp_update_expense',
+    action: 'updateExpense',
+    method: 'POST',
+    description:
+      'ویرایش یک هزینه (ردیف EXPENSE)، مثل صفحهٔ هزینه‌ها: مبلغ، حساب، تاریخ، دسته یا توضیح. فقط آنچه می‌دهید عوض می‌شود؛ موجودی حساب‌ها همان لحظه درست می‌شود. ' +
+      'ERP رد می‌کند: ردیفی که یک تطبیق بانکی تأییدش کرده اگر مبلغ یا حسابش عوض شود (تاریخ، دسته و توضیحش عوض می‌شود)، و ردیفی که سند دیگری ساخته (حقوق، سفارش خرید، مرجوعی، وام، برداشت شریک، هدیه و …) که باید از همان بخش اصلاح شود. ' +
+      'برای خطای چنین ردیفی، ردیف تازه به تاریخ امروز ثبت کنید یا آخر کار erp_adjust_balance. ' +
+      'پیش از ثبت، ردیف فعلی و تغییر را برای کاربر بخوانید و تأییدش را بگیرید؛ بدون تأیید ثبت نکنید.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'The expense row id (from erp_transactions)' },
+        amount: { type: 'number', description: 'New amount, in `currency` (default: the row\'s currency)' },
+        currency: CURRENCY,
+        accountId: { type: 'string', description: 'Move it to this account' },
+        date: DATE,
+        category: { type: 'string' },
+        description: { type: 'string' },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'erp_delete_expense',
+    action: 'deleteExpense',
+    method: 'POST',
+    description:
+      'حذف یک هزینه (ردیف EXPENSE)، مثل صفحهٔ هزینه‌ها؛ مبلغش به حساب برمی‌گردد. همان دو قاعدهٔ erp_update_expense: ردیف قفل تطبیق و ردیف ساختهٔ سند دیگر حذف نمی‌شوند. ' +
+      'حذف برگشت ندارد: پیش از حذف، ردیف (تاریخ، مبلغ، حساب، توضیح) را برای کاربر بخوانید و تأیید صریحش را بگیرید.',
+    inputSchema: { type: 'object', properties: { id: { type: 'string', description: 'The expense row id' } }, required: ['id'] },
+  },
 ];
 
-/** Done in a user's name: a personal key only (src/lib/erp-api-personal.ts PERSONAL_POST_ACTIONS). */
-const PERSONAL_ONLY = ['createCustomer', 'createOrder', 'recordOrderPayment', 'returnOrderItem', 'transferStock'];
+/** Done in a user's name: a personal key only (src/lib/erp-api-personal.ts PERSONAL_POST_ACTIONS, and the reconciliation four). */
+const PERSONAL_ONLY = ['createCustomer', 'createOrder', 'recordOrderPayment', 'returnOrderItem', 'transferStock', 'adjustBalance', 'bankCheck', 'updateExpense', 'deleteExpense'];
 
 /**
  * The actions this key may run, asked once: a personal key's role decides (whoami lists them), the owner's full

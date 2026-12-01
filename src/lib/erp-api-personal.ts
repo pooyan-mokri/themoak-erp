@@ -50,11 +50,21 @@ export const PERSONAL_ACTION_PERMISSIONS: Record<string, readonly Permission[]> 
   // total, as making the order does (src/lib/erp-api-po-payments.ts).
   payPurchaseOrder: ['finance.manage'],
   addPurchaseOrderCost: ['cost.edit'],
+  // Bank reconciliation (src/lib/erp-api-reconcile.ts): the reconciliation and expenses pages. The server
+  // actions behind them also require the admin role.
+  adjustBalance: ['finance.manage'],
+  bankCheck: ['finance.manage'],
+  updateExpense: ['finance.manage'],
+  deleteExpense: ['finance.manage'],
 };
 
 export const PERSONAL_POST_ACTIONS = ['createCustomer', 'createOrder', 'recordOrderPayment', 'returnOrderItem', 'transferStock'];
 
+/** Run by server actions that only the admin may run (requireAdmin in src/actions/accounting.ts), whatever else a role holds. */
+const ADMIN_ONLY_ACTIONS = ['adjustBalance', 'bankCheck', 'updateExpense', 'deleteExpense'];
+
 export function personalMay(role: string, action: string): boolean {
+  if (ADMIN_ONLY_ACTIONS.includes(action) && role !== 'ADMIN') return false;
   const needed = PERSONAL_ACTION_PERMISSIONS[action];
   if (!needed) return false;
   return needed.length === 0 || canAny(role, needed);

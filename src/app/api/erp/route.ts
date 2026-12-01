@@ -18,6 +18,7 @@ import { PERSONAL_POST_ACTIONS, personalMay, personalPost, redactForRole, whoami
 import { PURCHASING_GET_ACTIONS, PURCHASING_POST_ACTIONS, createProduct, createPurchaseOrder, createSupplier, listPurchaseOrders, listSuppliers } from '@/lib/erp-api-purchasing';
 import { PO_PAYMENT_POST_ACTIONS, addPurchaseOrderCost, payPurchaseOrder } from '@/lib/erp-api-po-payments';
 import { listOrders, listTransactions, salesReport } from '@/lib/erp-api-reports';
+import { RECONCILE_POST_ACTIONS, reconcilePost } from '@/lib/erp-api-reconcile';
 
 // Website sales run one database transaction capped at 15 s (src/lib/site-sale.ts).
 export const maxDuration = 30;
@@ -627,7 +628,7 @@ async function repeatedReply(requestId: string) {
 }
 
 // ── POST /api/erp  body: { action, ...fields } ───────────────────────────────
-const POST_ACTIONS = ['deposit', 'expense', 'transfer', 'createSale', 'setSaleStatus', ...PERSONAL_POST_ACTIONS, ...PURCHASING_POST_ACTIONS, ...PO_PAYMENT_POST_ACTIONS];
+const POST_ACTIONS = ['deposit', 'expense', 'transfer', 'createSale', 'setSaleStatus', ...PERSONAL_POST_ACTIONS, ...PURCHASING_POST_ACTIONS, ...PO_PAYMENT_POST_ACTIONS, ...RECONCILE_POST_ACTIONS];
 
 function unknownPostAction() {
   return NextResponse.json({ error: 'Unknown action', availableActions: POST_ACTIONS }, { status: 404 });
@@ -860,6 +861,18 @@ async function postAction(req: NextRequest, key: ApiKey) {
       case 'payPurchaseOrder':
       case 'addPurchaseOrderCost': {
         const result = action === 'payPurchaseOrder' ? await payPurchaseOrder(prisma, fields) : await addPurchaseOrderCost(prisma, fields);
+        return NextResponse.json(result.body, { status: result.status });
+      }
+
+      // ── تطبیق با بانک: اصلاح موجودی، رقم بانک، ویرایش و حذف هزینه (src/lib/erp-api-reconcile.ts) ──
+      // Done in a person's name, as on the screens: the owner's full key has no person to act as.
+      case 'adjustBalance':
+      case 'bankCheck':
+      case 'updateExpense':
+      case 'deleteExpense': {
+        if (typeof key !== 'object')
+          return NextResponse.json({ error: 'این کار به نام یک نفر انجام می‌شود: با کلید شخصی (تنظیمات ← کاربران ← کلیدهای Claude) بفرستید.' }, { status: 403 });
+        const result = await reconcilePost(action, fields);
         return NextResponse.json(result.body, { status: result.status });
       }
 
