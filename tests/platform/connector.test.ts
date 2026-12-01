@@ -233,7 +233,11 @@ test('the connector speaks MCP: it offers a personal key only the tools its role
 });
 
 test('the owner\'s full key gets every tool but the ones done in a user\'s name; with the ERP unreachable every tool is offered', async () => {
-  const personal = ['erp_create_customer', 'erp_create_order', 'erp_record_payment', 'erp_return_order_item', 'erp_transfer_stock'];
+  // The reconciliation four (src/lib/erp-api-reconcile.ts) are done in a user's name too.
+  const personal = [
+    'erp_create_customer', 'erp_create_order', 'erp_record_payment', 'erp_return_order_item', 'erp_transfer_stock',
+    'erp_adjust_balance', 'erp_bank_check', 'erp_update_expense', 'erp_delete_expense',
+  ];
   await withConnector(
     () => ({ status: 200, body: { owner: true, name: 'کلید کامل', role: 'ADMIN' } }),
     async (rpc) => {
