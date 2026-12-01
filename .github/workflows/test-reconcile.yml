@@ -1,0 +1,37 @@
+# Temporary: runs the test suite for PR #15 (no CI in this repo). Lives only on branch ci-test-reconcile.
+name: tests (reconcile-tools)
+on:
+  push:
+    branches: [ci-test-reconcile]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: erp_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/erp_test
+      TZ: UTC
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      - run: |
+          if [ -f prisma/sql/pre-push-unique-columns.sql ]; then psql "$DATABASE_URL" -f prisma/sql/pre-push-unique-columns.sql || true; fi
+          npx prisma db push --skip-generate --accept-data-loss
+      - name: new and changed tests
+        run: npx tsx --tsconfig tests/tsconfig.json --test --test-concurrency=1 tests/accounting/erp-api-reconcile.test.ts tests/platform/connector.test.ts
+      - name: full suite
+        if: always()
+        run: npm test 2>&1 | tee full.log; grep -E "^# (tests|pass|fail)" full.log
