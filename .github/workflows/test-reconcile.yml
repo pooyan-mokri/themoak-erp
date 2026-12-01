@@ -31,7 +31,13 @@ jobs:
           if [ -f prisma/sql/pre-push-unique-columns.sql ]; then psql "$DATABASE_URL" -f prisma/sql/pre-push-unique-columns.sql || true; fi
           npx prisma db push --skip-generate --accept-data-loss
       - name: new and changed tests
-        run: npx tsx --tsconfig tests/tsconfig.json --test --test-concurrency=1 tests/accounting/erp-api-reconcile.test.ts tests/platform/connector.test.ts
+        run: npx tsx --tsconfig tests/tsconfig.json --test --test-concurrency=1 tests/accounting/erp-api-reconcile.test.ts tests/platform/connector.test.ts tests/platform/activity-labels.test.ts
+      - name: the two other failing files, on main (to tell whether they are this PR's)
+        if: always()
+        run: |
+          git fetch --depth=1 origin main && git worktree add ../main-copy origin/main
+          cd ../main-copy && ln -s "$GITHUB_WORKSPACE/node_modules" node_modules
+          npx tsx --tsconfig tests/tsconfig.json --test --test-concurrency=1 tests/accounting/forms.test.ts tests/audit/audit-actions.test.ts 2>&1 | grep -E "^not ok|^# (pass|fail)" || true
       - name: full suite
         if: always()
         run: npm test 2>&1 | tee full.log; grep -E "^# (tests|pass|fail)" full.log
