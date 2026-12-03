@@ -27,6 +27,7 @@ import { categoryLabel as categoryName } from '@/lib/category-labels';
 import { formatJalaliDate, getStartOfJalaliYear } from '@/lib/date-utils';
 import { toLatinDigits } from '@/lib/digits';
 import { cn } from '@/lib/utils';
+import { accountLabel } from '@/lib/account-label';
 import { currencyName } from './amount-words';
 import { ExpenseEditDialog } from './expense-edit-dialog';
 
@@ -47,6 +48,8 @@ interface Expense {
 interface Account {
   id: string;
   name: string;
+  currency?: string;
+  cardNumber?: string | null;
 }
 
 export type ExpenseRange = { from?: string; to?: string; all: boolean };
@@ -313,7 +316,7 @@ export function ExpenseList({
           <SelectContent>
             <SelectItem value="all">همهٔ حساب‌ها</SelectItem>
             {usedAccounts.map((a) => (
-              <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
+              <SelectItem key={a.id} value={a.id}>{accountLabel(a)}</SelectItem>
             ))}
           </SelectContent>
         </Select>
