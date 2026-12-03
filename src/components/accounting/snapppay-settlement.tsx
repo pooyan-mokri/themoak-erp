@@ -12,6 +12,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { accountLabel } from '@/lib/account-label';
 import { JalaliDatePicker } from '@/components/ui/jalali-date-picker';
 import { ReceiptUpload } from '@/components/accounting/receipt-upload';
 import { useRequestId } from '@/components/ui/request-id';
@@ -263,7 +264,7 @@ export function SnappPaySettlementPage({
                 <SelectContent>
                   {accounts.map((account) => (
                     <SelectItem key={account.id} value={account.id}>
-                      {account.name}
+                      {accountLabel(account)}
                     </SelectItem>
                   ))}
                 </SelectContent>

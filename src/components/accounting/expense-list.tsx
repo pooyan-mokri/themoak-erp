@@ -8,6 +8,7 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { accountLabel } from '@/lib/account-label';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -313,7 +314,7 @@ export function ExpenseList({
           <SelectContent>
             <SelectItem value="all">همهٔ حساب‌ها</SelectItem>
             {usedAccounts.map((a) => (
-              <SelectItem key={a.id} value={a.id}>{a.name}</SelectItem>
+              <SelectItem key={a.id} value={a.id}>{accountLabel(a)}</SelectItem>
             ))}
           </SelectContent>
         </Select>
