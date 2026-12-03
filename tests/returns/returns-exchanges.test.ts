@@ -223,6 +223,7 @@ test('getOrderMoney offers the account the sale was paid into, and needs sales.v
     paidAmount: PRICE,
     commissionRate: 0,
     saleAccountId: s.till.id,
+    snappPayLeft: 0,
   });
 
   // Paid later through «ثبت پرداخت», with no checkout row: that payment's account.
