@@ -180,7 +180,7 @@ export function MoadianPage({ overview, canSend }: { overview: MoadianOverview; 
                         </td>
                       )}
                       <td className="px-3 py-2">
-                        <Link className="text-brand hover:underline" href={`/dashboard/sales/orders/${order.orderId}`}>
+                        <Link className="text-brand hover:underline" href={`/dashboard/sales/history/${order.orderId}`}>
                           #{rial(order.orderNumber)}
                         </Link>
                         {order.customerName && <div className="text-[11.5px] text-muted-foreground">{order.customerName}</div>}
