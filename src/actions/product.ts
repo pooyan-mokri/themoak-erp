@@ -14,6 +14,19 @@ import { parseWebId, webIdConflictMessage, isWebIdUniqueViolation } from '@/lib/
 import { SITE_UNKNOWN_SKU } from '@/lib/site-sale-data';
 import { kickSiteHook } from '@/lib/site-hook';
 import { WarehouseUnderAudit, assertNoOpenAudit } from '@/lib/audit-stock-lock';
+import { GOODS_ID, asciiDigits } from '@/lib/moadian/invoice';
+
+/**
+ * The form's شناسهٔ مالیاتی کالا: absent leaves it, empty clears it, otherwise
+ * 13 digits (Persian digits accepted).
+ */
+function readTaxGoodsId(raw: FormDataEntryValue | null): { ok: true; change?: { taxGoodsId: string | null } } | { ok: false; message: string } {
+  if (raw === null) return { ok: true };
+  const value = asciiDigits(String(raw));
+  if (!value) return { ok: true, change: { taxGoodsId: null } };
+  if (!GOODS_ID.test(value)) return { ok: false, message: 'شناسهٔ مالیاتی کالا باید ۱۳ رقم باشد.' };
+  return { ok: true, change: { taxGoodsId: value } };
+}
 
 const ProductSchema = z.object({
   name: z.string().min(1, 'نام کالا الزامی است'),
@@ -58,6 +71,8 @@ export async function createProduct(prevState: ActionState, formData: FormData):
     const conflict = await webIdConflictMessage(prisma, webId);
     if (conflict) return { errors: { webId: [conflict] }, message: conflict };
   }
+  const taxGoods = readTaxGoodsId(formData.get('taxGoodsId'));
+  if (!taxGoods.ok) return { errors: { taxGoodsId: [taxGoods.message] }, message: taxGoods.message };
 
   try {
     // Generate unique barcode if not provided
@@ -74,6 +89,7 @@ export async function createProduct(prevState: ActionState, formData: FormData):
         sellPrice: canSeeSellPrice ? sellPrice : 0,
         image: validatedImage || undefined,
         webId,
+        ...(taxGoods.change ?? {}),
       },
     });
   } catch (error) {
@@ -110,6 +126,7 @@ export async function getProducts() {
         image: true,
         wooId: true,
         webId: true,
+        taxGoodsId: true,
         imageUrl: true,
         siteUrl: true,
       },
@@ -126,6 +143,7 @@ export async function getProducts() {
       image: product.image ?? undefined,
       wooId: product.wooId ?? undefined,
       webId: product.webId ?? undefined,
+      taxGoodsId: product.taxGoodsId ?? undefined,
       imageUrl: product.imageUrl ?? undefined,
       siteUrl: product.siteUrl ?? undefined,
     }));
@@ -338,6 +356,9 @@ export async function updateProduct(id: string, prevState: ActionState, formData
 
   const { name, sku, productType, costPrice, sellPrice, image: validatedImage } = validatedFields.data;
 
+  const taxGoods = readTaxGoodsId(formData.get('taxGoodsId'));
+  if (!taxGoods.ok) return { errors: { taxGoodsId: [taxGoods.message] }, message: taxGoods.message };
+
   // An absent webId field means "leave it"; an empty one means "clear it".
   const rawWebId = formData.get('webId');
   let webIdChange: { webId: string | null } | undefined;
@@ -387,6 +408,7 @@ export async function updateProduct(id: string, prevState: ActionState, formData
       ...(canEditCost ? { costPrice } : {}),
       ...(canSeeSellPrice ? { sellPrice } : {}),
       image: validatedImage || undefined,
+      ...(taxGoods.change ?? {}),
       // A new or cleared webId invalidates the photo and link that came with the
       // old one; the next catalogue sync refills them for the new webId.
       ...(webIdChange ? { ...webIdChange, imageUrl: null, siteUrl: null } : {}),

@@ -26,6 +26,7 @@ export async function getProductDetail(productId: string) {
         barcode: true,
         productType: true,
         webId: true,
+        taxGoodsId: true,
         costPrice: canSeeCost,
         sellPrice: canSeeSellPrice,
         image: true,
@@ -59,6 +60,7 @@ export async function getProductDetail(productId: string) {
       // For editing from the product page: without them the form would reset the type and the site ID.
       productType: product.productType,
       webId: product.webId ?? undefined,
+      taxGoodsId: product.taxGoodsId ?? undefined,
       image: product.image ?? undefined,
       imageUrl: product.imageUrl ?? undefined,
       siteUrl: product.siteUrl ?? undefined,

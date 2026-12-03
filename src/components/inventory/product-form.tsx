@@ -161,6 +161,21 @@ export function ProductForm({ initialData, onSuccess, canEditCost, canSeeSellPri
               initialWebId={initialData?.webId}
               error={(state.errors as Record<string, string[] | undefined> | undefined)?.webId}
             />
+            <div className="space-y-2">
+              <Label htmlFor="taxGoodsId">شناسهٔ مالیاتی کالا (اختیاری)</Label>
+              <Input
+                id="taxGoodsId"
+                name="taxGoodsId"
+                dir="ltr"
+                inputMode="numeric"
+                maxLength={13}
+                placeholder="۱۳ رقم، برای سامانهٔ مودیان"
+                defaultValue={initialData?.taxGoodsId ?? ''}
+              />
+              {(state.errors as Record<string, string[] | undefined> | undefined)?.taxGoodsId && (
+                <p className="text-sm text-danger">{(state.errors as Record<string, string[] | undefined> | undefined)?.taxGoodsId}</p>
+              )}
+            </div>
           </div>
           <div className="md:col-span-2">
             <input type="hidden" name="image" value={imageUrl || ''} />
