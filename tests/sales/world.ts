@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { Decimal } from '@prisma/client/runtime/library';
 import { prisma } from '../helpers/db';
 import { sumBalanceEffects } from '@/lib/balance-reconciliation';
+import { SNAPPPAY_FEE_CATEGORIES } from '@/lib/snapppay';
 
 /** Every role in src/lib/permissions.ts, and a signed-out visitor (null). */
 export const DENIED = 'شما به این بخش دسترسی ندارید.';
@@ -87,7 +88,7 @@ export async function assertOrderMoney() {
       where: { OR: [{ orderId: order.id }, ...(order.transactionId ? [{ id: order.transactionId }] : [])] },
     });
     const received = rows
-      .filter((row: any) => !BUCKET_CATEGORIES.includes(row.category ?? ''))
+      .filter((row: any) => !BUCKET_CATEGORIES.includes(row.category ?? '') && !SNAPPPAY_FEE_CATEGORIES.includes(row.category ?? ''))
       .reduce((sum: number, row: any) => sum + (row.type === 'INCOME' ? 1 : row.type === 'EXPENSE' ? -1 : 0) * Number(row.amountInToman), 0);
     const paid = Number(order.paidAmount);
     if (!order.tags.includes('تسویه بیرون از سیستم')) {

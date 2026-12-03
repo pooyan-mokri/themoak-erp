@@ -8,6 +8,7 @@ import { checkPermission, hasPermission, requirePermission } from '@/lib/access'
 import { accountForViewer, bookOrderPayment, productForViewer, syncInvoiceWithOrder } from '@/lib/sales-records';
 import { orderNet, orderTotals } from '@/lib/order-balance';
 import { RECEIVABLE_ORDERS } from '@/lib/money-totals';
+import { snappPayVatOn } from '@/lib/snapppay';
 
 // const prisma = new PrismaClient();
 
@@ -85,9 +86,10 @@ export async function createInvoiceFromOrder(orderId: string) {
     // Calculate amounts
     const subtotal = Number(order.totalAmount);
     const discount = Number(order.discount);
-    const tax = 0; // TODO: Implement tax calculation
+    // VAT on a Snapp Pay share, paid with it through Snapp Pay (src/lib/snapppay.ts).
+    const tax = await snappPayVatOn(prisma, orderId);
     const total = orderNet(order) + tax;
-    const paidAmount = Number(order.paidAmount);
+    const paidAmount = Number(order.paidAmount) + tax;
 
     // Determine status
     let status = 'PAID';

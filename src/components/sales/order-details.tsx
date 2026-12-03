@@ -111,6 +111,18 @@ type OrderWithDetails = {
   received?: Array<{ id: string; date: Date; amountInToman: number; receiptUrl?: string; accountName?: string }>;
   invoice?: any;
   isConsignmentSale?: boolean;
+  /** The share paid with Snapp Pay installments (src/lib/snapppay.ts). */
+  snappPay?: {
+    trackingCode: string | null;
+    chargedAmount: number;
+    vatAmount: number;
+    commissionAmount: number;
+    commissionVatAmount: number;
+    netAmount: number;
+    installments: number;
+    expectedPayoutDate: Date;
+    settledAt: Date | null;
+  };
   commissions?: Array<{
     id: string;
     commissionRate: number;
@@ -436,6 +448,36 @@ export function OrderDetails({ order, accounts, warehouses, returns = [], exchan
                 <span className="text-muted-foreground">شماره تراکنش:</span>
                 <span className="font-medium text-xs font-mono">{order.transactionId?.slice(-8) || '-'}</span>
               </div>
+              {order.snappPay && (
+                <div className="pt-2 border-t space-y-1 text-sm">
+                  <div className="text-muted-foreground">
+                    اسنپ‌پی — {order.snappPay.installments.toLocaleString('fa-IR')} قسط
+                    {order.snappPay.trackingCode ? ` · کد پیگیری ${order.snappPay.trackingCode}` : ''}
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">پرداخت مشتری به اسنپ‌پی (با مالیات):</span>
+                    <span className="tabular-nums">{order.snappPay.chargedAmount.toLocaleString('fa-IR')}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">کمیسیون و مالیات آن:</span>
+                    <span className="tabular-nums">
+                      − {(order.snappPay.commissionAmount + order.snappPay.commissionVatAmount).toLocaleString('fa-IR')}
+                    </span>
+                  </div>
+                  <div className="flex justify-between font-medium">
+                    <span>واریزی اسنپ‌پی:</span>
+                    <span className="tabular-nums">{order.snappPay.netAmount.toLocaleString('fa-IR')}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">تسویه:</span>
+                    <span>
+                      {order.snappPay.settledAt
+                        ? `واریز شد ${formatJalaliDate(order.snappPay.settledAt)}`
+                        : `در انتظار، ${formatJalaliDate(order.snappPay.expectedPayoutDate)}`}
+                    </span>
+                  </div>
+                </div>
+              )}
               {order.received && order.received.length > 0 && (
                 <div className="pt-2 border-t space-y-1">
                   <div className="text-sm text-muted-foreground">دریافت‌ها و رسیدها:</div>

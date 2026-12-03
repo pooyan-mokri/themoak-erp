@@ -7,6 +7,9 @@ import {
   PARTNER_LOAN_REPAYMENT_CATEGORY,
   RENT_DEPOSIT_CATEGORY,
   RENT_DEPOSIT_RETURN_CATEGORY,
+  INPUT_VAT_CATEGORY,
+  SALES_VAT_CATEGORY,
+  VAT_PAYMENT_CATEGORY,
   profitAmount,
 } from '@/lib/profit-rows';
 
@@ -124,6 +127,32 @@ async function paidOutLessBack(client: any, out: string, back: string): Promise<
  */
 export function rentDepositsHeld(client: any): Promise<number> {
   return paidOutLessBack(client, RENT_DEPOSIT_CATEGORY, RENT_DEPOSIT_RETURN_CATEGORY);
+}
+
+/**
+ * VAT owed to the tax office, the balance sheet's «مالیات بر ارزش افزوده
+ * پرداختنی», in Toman: VAT customers paid on sales, less the VAT suppliers
+ * charged us (Snapp Pay on its commission) and the VAT already paid to the tax
+ * office, each net of refunds (src/lib/profit-rows.ts). Negative when the
+ * credit is larger.
+ */
+export async function vatPayable(client: any): Promise<number> {
+  const rows = await client.transaction.findMany({
+    where: { category: { in: [SALES_VAT_CATEGORY, INPUT_VAT_CATEGORY, VAT_PAYMENT_CATEGORY] }, type: { in: ['INCOME', 'EXPENSE'] } },
+    select: { type: true, category: true, amount: true, amountInToman: true, currency: true },
+  });
+  let owed = new Decimal(0);
+  for (const row of rows) {
+    const toman = new Decimal(profitAmount(row));
+    owed = row.type === 'INCOME' ? owed.plus(toman) : owed.minus(toman);
+  }
+  return Number(owed);
+}
+
+/** What Snapp Pay owes: the balance of its account (src/lib/snapppay.ts). */
+export async function snappPayOwed(client: any): Promise<number> {
+  const sum = await client.account.aggregate({ where: { type: 'SNAPPPAY' }, _sum: { balance: true } });
+  return Number(sum._sum.balance ?? 0);
 }
 
 /**

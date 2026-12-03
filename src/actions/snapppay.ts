@@ -1,0 +1,519 @@
+'use server';
+
+import { randomUUID } from 'node:crypto';
+import { Prisma } from '@prisma/client';
+import { revalidatePath } from 'next/cache';
+import { prisma } from '@/lib/prisma';
+import { auth } from '@/auth';
+import { checkPermission, getCurrentRole, requirePermission } from '@/lib/access';
+import { readSystemSetting } from '@/lib/system-settings';
+import { logActivity } from '@/lib/activity-log';
+import { bankCheckLock } from '@/lib/bank-check-lock';
+import { DUPLICATE_REQUEST_MESSAGE, isDuplicateRequest, readRequestId } from '@/lib/request-id';
+import { INVALID_RECEIPT_MESSAGE, readReceiptRef } from '@/lib/receipt-ref';
+import { readEntryDate } from '@/lib/entry-date';
+import { SNAPPPAY_SETTLEMENT_DIFF_CATEGORY } from '@/lib/profit-rows';
+import {
+  SNAPPPAY_ACCOUNT_TYPE,
+  SNAPPPAY_SETTINGS_KEY,
+  ensureSnappPayAccount,
+  jalaliMonthKey,
+  readSnappPaySettings,
+  snappPayNetByOrder,
+  snappPayView,
+  type SnappPaySettings,
+} from '@/lib/snapppay';
+
+/**
+ * Snapp Pay: its settings, what it owes, and its monthly deposits
+ * (src/lib/snapppay.ts has the amounts and the rows a sale books).
+ */
+
+const TRANSFER_CATEGORY = 'انتقال وجه';
+const OUT_PREFIX = '[خروج]';
+const IN_PREFIX = '[ورود]';
+const fmt = (n: number) => Math.round(n).toLocaleString('fa-IR');
+
+type Result = { success: boolean; message: string };
+
+async function bankAccounts() {
+  return prisma.account.findMany({
+    where: { type: 'BANK', currency: 'TOMAN' },
+    select: { id: true, name: true, cardNumber: true, sheba: true },
+    orderBy: { name: 'asc' },
+  });
+}
+
+/** The settings, for the settings page. */
+export async function getSnappPaySettingsForm(): Promise<{
+  settings: SnappPaySettings;
+  accounts: Array<{ id: string; name: string; cardNumber: string | null; sheba: string | null }>;
+}> {
+  await requirePermission('settings.manage');
+  const [raw, accounts] = await Promise.all([readSystemSetting(SNAPPPAY_SETTINGS_KEY), bankAccounts()]);
+  return { settings: readSnappPaySettings(raw), accounts };
+}
+
+export async function saveSnappPaySettings(input: SnappPaySettings): Promise<Result> {
+  const denied = await checkPermission('settings.manage');
+  if (denied) return denied;
+  const settings = readSnappPaySettings(input);
+  // What was typed must be what is stored: a value out of range is refused, not replaced by its default.
+  const typed = input as Record<string, unknown>;
+  for (const [key, label] of [
+    ['commissionRate', 'درصد کمیسیون'],
+    ['vatRate', 'درصد مالیات بر ارزش افزوده'],
+    ['commissionVatRate', 'درصد مالیات کمیسیون'],
+    ['settlementDay', 'روز واریز'],
+    ['installments', 'تعداد اقساط'],
+  ] as const) {
+    if (Number(typed[key]) !== settings[key]) return { success: false, message: `${label} نامعتبر است.` };
+  }
+  if (settings.settlementAccountId) {
+    const account = await prisma.account.findUnique({ where: { id: settings.settlementAccountId } });
+    if (!account || account.type !== 'BANK' || account.currency !== 'TOMAN') {
+      return { success: false, message: 'حساب واریز اسنپ‌پی باید یک حساب بانکی تومانی باشد.' };
+    }
+  } else if (settings.enabled) {
+    return { success: false, message: 'برای فعال کردن اسنپ‌پی، حساب بانکی واریز را انتخاب کنید.' };
+  }
+  await prisma.systemSetting.upsert({
+    where: { key: SNAPPPAY_SETTINGS_KEY },
+    update: { value: JSON.stringify(settings) },
+    create: { key: SNAPPPAY_SETTINGS_KEY, value: JSON.stringify(settings) },
+  });
+  const session = await auth();
+  await logActivity(
+    session?.user?.id,
+    'UPDATE_SNAPPPAY_SETTINGS',
+    `تنظیمات اسنپ‌پی: ${settings.enabled ? 'فعال' : 'غیرفعال'}، کمیسیون ${settings.commissionRate}٪، مالیات ${settings.vatRate}٪، واریز روز ${settings.settlementDay} ماه بعد`,
+  );
+  revalidatePath('/dashboard/settings/snapppay');
+  revalidatePath('/dashboard/sales/pos');
+  return { success: true, message: 'تنظیمات اسنپ‌پی ذخیره شد.' };
+}
+
+export type SnappPayPendingSale = {
+  saleId: string;
+  orderId: string;
+  orderNumber: number;
+  customerName: string | null;
+  saleDate: Date;
+  trackingCode: string | null;
+  charged: number;
+  vat: number;
+  commission: number;
+  commissionVat: number;
+  /** What Snapp Pay owes for it now. */
+  net: number;
+  expectedPayoutDate: Date;
+};
+
+export type SnappPayAdjustment = {
+  saleId: string;
+  orderId: string;
+  orderNumber: number;
+  customerName: string | null;
+  /** What it changes the next deposit by: negative for a refund. */
+  change: number;
+};
+
+/** Unsettled sales, and refunds on settled ones still to come off a deposit. */
+async function owed(client: any): Promise<{ pending: SnappPayPendingSale[]; adjustments: SnappPayAdjustment[] }> {
+  const [unsettled, settled] = await Promise.all([
+    client.snappPaySale.findMany({
+      where: { settlementId: null, order: { status: { not: 'CANCELLED' } } },
+      include: { order: { select: { id: true, number: true, createdAt: true, customer: { select: { name: true } } } } },
+      orderBy: { expectedPayoutDate: 'asc' },
+    }),
+    client.snappPaySale.findMany({
+      where: { settlementId: { not: null } },
+      include: { order: { select: { id: true, number: true, customer: { select: { name: true } } } } },
+    }),
+  ]);
+  const net = await snappPayNetByOrder(client, [...unsettled, ...settled].map((sale: any) => sale.orderId));
+  const pending: SnappPayPendingSale[] = unsettled.map((sale: any) => {
+    const view = snappPayView(sale);
+    return {
+      saleId: sale.id,
+      orderId: sale.orderId,
+      orderNumber: sale.order.number,
+      customerName: sale.order.customer?.name ?? null,
+      saleDate: sale.order.createdAt,
+      trackingCode: view.trackingCode,
+      charged: view.chargedAmount,
+      vat: view.vatAmount,
+      commission: view.commissionAmount,
+      commissionVat: view.commissionVatAmount,
+      net: net.get(sale.orderId) ?? 0,
+      expectedPayoutDate: sale.expectedPayoutDate,
+    };
+  });
+  const adjustments: SnappPayAdjustment[] = settled
+    .map((sale: any) => ({
+      saleId: sale.id,
+      orderId: sale.orderId,
+      orderNumber: sale.order.number,
+      customerName: sale.order.customer?.name ?? null,
+      change: (net.get(sale.orderId) ?? 0) - Number(sale.settledNet ?? 0),
+    }))
+    .filter((row: SnappPayAdjustment) => Math.abs(row.change) > 0.5);
+  return { pending, adjustments };
+}
+
+export type SnappPaySettlementRow = {
+  id: string;
+  date: Date;
+  accountName: string;
+  expectedAmount: number;
+  receivedAmount: number;
+  adjustmentAmount: number;
+  salesCount: number;
+  note: string | null;
+  receiptUrl: string | null;
+};
+
+export type SnappPayOverview = {
+  settings: SnappPaySettings;
+  accounts: Array<{ id: string; name: string; cardNumber: string | null; sheba: string | null }>;
+  balance: number;
+  pending: SnappPayPendingSale[];
+  adjustments: SnappPayAdjustment[];
+  settlements: SnappPaySettlementRow[];
+};
+
+/** The settlement page: what Snapp Pay owes, by deposit date, and its past deposits. */
+export async function getSnappPayOverview(): Promise<SnappPayOverview> {
+  await requirePermission('finance.view');
+  const [{ pending, adjustments }, account, settlements, raw, accounts] = await Promise.all([
+    owed(prisma),
+    prisma.account.findFirst({ where: { type: SNAPPPAY_ACCOUNT_TYPE }, orderBy: { createdAt: 'asc' } }),
+    prisma.snappPaySettlement.findMany({
+      orderBy: { date: 'desc' },
+      take: 36,
+      include: { account: { select: { name: true } }, _count: { select: { sales: true } } },
+    }),
+    readSystemSetting(SNAPPPAY_SETTINGS_KEY),
+    bankAccounts(),
+  ]);
+  return {
+    settings: readSnappPaySettings(raw),
+    accounts,
+    /** What the Snapp Pay account says it owes: pending sales plus adjustments, and any difference left over. */
+    balance: account ? Number(account.balance) : 0,
+    pending,
+    adjustments,
+    settlements: settlements.map((row: any) => ({
+      id: row.id,
+      date: row.date,
+      accountName: row.account.name,
+      expectedAmount: Number(row.expectedAmount),
+      receivedAmount: Number(row.receivedAmount),
+      adjustmentAmount: Number(row.adjustmentAmount),
+      salesCount: row._count.sales,
+      note: row.note,
+      receiptUrl: row.receiptUrl,
+    })),
+  };
+}
+
+/**
+ * Books one Snapp Pay deposit: the sales it paid (saleIds) and every refund on
+ * sales paid earlier. The money moves from the Snapp Pay account to the bank
+ * as a transfer of what came in; if that differs from what the sales and
+ * refunds add up to, the difference is booked as «مغایرت تسویه اسنپ‌پی».
+ * expectedAmount is the figure the page showed, so a sale booked or refunded
+ * since is not settled behind the user's back.
+ */
+export async function recordSnappPaySettlement(input: {
+  saleIds: string[];
+  accountId: string;
+  receivedAmount: number;
+  expectedAmount: number;
+  date?: string;
+  receiptUrl?: string;
+  note?: string;
+  requestId?: string;
+}): Promise<Result> {
+  const denied = await checkPermission('finance.manage');
+  if (denied) return denied;
+  const saleIds = Array.from(new Set((input.saleIds ?? []).filter((id) => typeof id === 'string' && id)));
+  const received = Math.round(Number(input.receivedAmount));
+  if (!(received >= 0)) return { success: false, message: 'مبلغ واریزی نامعتبر است.' };
+  const when = readEntryDate(input.date, 'واریز');
+  if (!when.ok) return { success: false, message: when.error };
+  const receiptUrl = readReceiptRef(input.receiptUrl);
+  if (receiptUrl === null) return { success: false, message: INVALID_RECEIPT_MESSAGE };
+  const requestId = readRequestId(input.requestId);
+  const note = (input.note ?? '').trim().slice(0, 500) || null;
+  const session = await auth();
+
+  try {
+    const outcome = await prisma.$transaction(async (tx: any) => {
+      // One deposit at a time: the second re-reads what the first settled.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('snapppay-settlement'))`;
+      if (requestId && (await tx.transaction.findUnique({ where: { clientRequestId: requestId }, select: { id: true } }))) {
+        return { duplicate: true as const };
+      }
+      const account = await tx.account.findUnique({ where: { id: input.accountId } });
+      if (!account || account.type !== 'BANK' || account.currency !== 'TOMAN') {
+        throw new Error('حساب واریز باید یک حساب بانکی تومانی باشد.');
+      }
+      const { pending, adjustments } = await owed(tx);
+      const chosen = pending.filter((sale) => saleIds.includes(sale.saleId));
+      if (chosen.length !== saleIds.length) {
+        throw new Error('بعضی از فروش‌های انتخاب‌شده دیگر در انتظار تسویه نیستند؛ صفحه را تازه کنید.');
+      }
+      if (chosen.length === 0 && adjustments.length === 0) {
+        throw new Error('هیچ فروشی برای این واریز انتخاب نشده است.');
+      }
+      const salesNet = chosen.reduce((sum, sale) => sum + sale.net, 0);
+      const adjustmentAmount = adjustments.reduce((sum, row) => sum + row.change, 0);
+      const expected = salesNet + adjustmentAmount;
+      if (Math.abs(expected - Number(input.expectedAmount)) > 0.5) {
+        throw new Error(
+          `مبلغ مورد انتظار از وقتی صفحه باز شد تغییر کرده است (اکنون ${fmt(expected)} تومان)؛ صفحه را تازه کنید.`,
+        );
+      }
+
+      const snappAccountId = await ensureSnappPayAccount(tx);
+      const transferGroupId = randomUUID();
+      const desc = `تسویه اسنپ‌پی - ${chosen.length.toLocaleString('fa-IR')} فروش`;
+      if (received > 0) {
+        await tx.transaction.create({
+          data: {
+            type: 'TRANSFER',
+            amount: new Prisma.Decimal(received),
+            amountInToman: new Prisma.Decimal(received),
+            currency: 'TOMAN',
+            rateSnapshot: 1,
+            accountId: snappAccountId,
+            category: TRANSFER_CATEGORY,
+            description: `${OUT_PREFIX} ${desc}`,
+            date: when.date,
+            transferGroupId,
+            clientRequestId: requestId ?? undefined,
+          },
+        });
+        await tx.transaction.create({
+          data: {
+            type: 'TRANSFER',
+            amount: new Prisma.Decimal(received),
+            amountInToman: new Prisma.Decimal(received),
+            currency: 'TOMAN',
+            rateSnapshot: 1,
+            accountId: account.id,
+            category: TRANSFER_CATEGORY,
+            description: `${IN_PREFIX} ${desc}`,
+            date: when.date,
+            transferGroupId,
+            receiptUrl: receiptUrl || undefined,
+          },
+        });
+        await tx.account.update({ where: { id: snappAccountId }, data: { balance: { decrement: received } } });
+        await tx.account.update({ where: { id: account.id }, data: { balance: { increment: received } } });
+      }
+
+      // What came in short (an expense) or over (an income) of the sales and refunds it paid.
+      const difference = received - expected;
+      let differenceTransactionId: string | null = null;
+      if (Math.abs(difference) > 0.5) {
+        const row = await tx.transaction.create({
+          data: {
+            type: difference < 0 ? 'EXPENSE' : 'INCOME',
+            amount: new Prisma.Decimal(Math.abs(difference)),
+            amountInToman: new Prisma.Decimal(Math.abs(difference)),
+            currency: 'TOMAN',
+            rateSnapshot: 1,
+            accountId: snappAccountId,
+            category: SNAPPPAY_SETTLEMENT_DIFF_CATEGORY,
+            description: `${difference < 0 ? 'کسری' : 'اضافه'} واریز اسنپ‌پی نسبت به مبلغ مورد انتظار (${fmt(expected)} تومان)`,
+            date: when.date,
+            // A deposit of 0 has no transfer leg to carry the requestId.
+            clientRequestId: received > 0 ? undefined : requestId ?? undefined,
+          },
+        });
+        differenceTransactionId = row.id;
+        await tx.account.update({
+          where: { id: snappAccountId },
+          data: { balance: { increment: new Prisma.Decimal(difference) } },
+        });
+      }
+
+      const settlement = await tx.snappPaySettlement.create({
+        data: {
+          accountId: account.id,
+          date: when.date,
+          expectedAmount: new Prisma.Decimal(expected),
+          receivedAmount: new Prisma.Decimal(received),
+          adjustmentAmount: new Prisma.Decimal(adjustmentAmount),
+          transferGroupId,
+          differenceTransactionId,
+          adjustments: adjustments.map((row) => ({ saleId: row.saleId, change: row.change })),
+          receiptUrl: receiptUrl || null,
+          note,
+          createdById: session?.user?.id ?? null,
+        },
+      });
+      for (const sale of chosen) {
+        await tx.snappPaySale.update({
+          where: { id: sale.saleId },
+          data: { settlementId: settlement.id, settledNet: new Prisma.Decimal(sale.net) },
+        });
+      }
+      for (const row of adjustments) {
+        await tx.snappPaySale.update({
+          where: { id: row.saleId },
+          data: { settledNet: { increment: new Prisma.Decimal(row.change) } },
+        });
+      }
+      return { duplicate: false as const, expected, difference };
+    });
+    if (outcome.duplicate) return { success: true, message: DUPLICATE_REQUEST_MESSAGE };
+    await logActivity(
+      session?.user?.id,
+      'SNAPPPAY_SETTLEMENT',
+      `تسویه اسنپ‌پی: ${fmt(received)} تومان واریز شد (مورد انتظار ${fmt(outcome.expected)})`,
+    );
+    revalidatePath('/dashboard/accounting/snapppay');
+    revalidatePath('/dashboard/accounting');
+    return {
+      success: true,
+      message:
+        Math.abs(outcome.difference) > 0.5
+          ? `تسویه ثبت شد. مغایرت ${fmt(Math.abs(outcome.difference))} تومان (${outcome.difference < 0 ? 'کسری' : 'اضافه'}) ثبت شد.`
+          : 'تسویه اسنپ‌پی ثبت شد.',
+    };
+  } catch (error) {
+    if (isDuplicateRequest(error)) return { success: true, message: DUPLICATE_REQUEST_MESSAGE };
+    console.error('Error recording Snapp Pay settlement:', error);
+    return { success: false, message: error instanceof Error ? error.message : 'خطا در ثبت تسویه اسنپ‌پی.' };
+  }
+}
+
+/**
+ * Undoes the latest Snapp Pay deposit, for an admin: its transfer and its
+ * difference row go, and its sales are owed again. A deposit a bank check
+ * confirmed stays (src/lib/bank-check-lock.ts).
+ */
+export async function undoSnappPaySettlement(settlementId: string): Promise<Result> {
+  const denied = await checkPermission('finance.manage');
+  if (denied) return denied;
+  if ((await getCurrentRole()) !== 'ADMIN') {
+    return { success: false, message: 'فقط مدیر سیستم می‌تواند تسویه را برگرداند.' };
+  }
+  try {
+    await prisma.$transaction(async (tx: any) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('snapppay-settlement'))`;
+      const settlement = await tx.snappPaySettlement.findUnique({ where: { id: settlementId } });
+      if (!settlement) throw new Error('تسویه یافت نشد.');
+      const latest = await tx.snappPaySettlement.findFirst({ orderBy: [{ date: 'desc' }, { createdAt: 'desc' }] });
+      if (latest?.id !== settlement.id) throw new Error('فقط آخرین تسویه را می‌توان برگرداند.');
+      const rows = await tx.transaction.findMany({
+        where: {
+          OR: [
+            { transferGroupId: settlement.transferGroupId },
+            ...(settlement.differenceTransactionId ? [{ id: settlement.differenceTransactionId }] : []),
+          ],
+        },
+      });
+      const locked = await bankCheckLock(tx, rows.map((row: any) => row.id));
+      if (locked) throw new Error(locked);
+      for (const row of rows) {
+        const incoming = row.type === 'INCOME' || (row.type === 'TRANSFER' && (row.description ?? '').startsWith(IN_PREFIX));
+        await tx.account.update({
+          where: { id: row.accountId },
+          data: { balance: incoming ? { decrement: row.amount } : { increment: row.amount } },
+        });
+      }
+      await tx.transaction.deleteMany({ where: { id: { in: rows.map((row: any) => row.id) } } });
+      await tx.snappPaySale.updateMany({ where: { settlementId }, data: { settlementId: null, settledNet: null } });
+      for (const row of (Array.isArray(settlement.adjustments) ? settlement.adjustments : []) as Array<{ saleId: string; change: number }>) {
+        await tx.snappPaySale.update({ where: { id: row.saleId }, data: { settledNet: { decrement: new Prisma.Decimal(row.change) } } });
+      }
+      await tx.snappPaySettlement.delete({ where: { id: settlementId } });
+    });
+    const session = await auth();
+    await logActivity(session?.user?.id, 'UNDO_SNAPPPAY_SETTLEMENT', 'برگرداندن آخرین تسویه اسنپ‌پی');
+    revalidatePath('/dashboard/accounting/snapppay');
+    return { success: true, message: 'تسویه برگردانده شد و فروش‌هایش دوباره در انتظار تسویه‌اند.' };
+  } catch (error) {
+    console.error('Error undoing Snapp Pay settlement:', error);
+    return { success: false, message: error instanceof Error ? error.message : 'خطا در برگرداندن تسویه.' };
+  }
+}
+
+/**
+ * VAT on Snapp Pay sales by Persian month, for entering in سامانه مودیان:
+ * each sale's invoice (price, VAT, total), and the VAT Snapp Pay charged on
+ * its commission (a credit). Returns and cancels are taken off.
+ */
+export type SnappPayVatRow = {
+  orderId: string;
+  orderNumber: number;
+  date: Date;
+  customerName: string | null;
+  customerPhone: string | null;
+  customerTaxId: string | null;
+  trackingCode: string | null;
+  base: number;
+  vatRate: number;
+  vat: number;
+  charged: number;
+  commission: number;
+  commissionVat: number;
+};
+
+export type SnappPayVatReport = {
+  months: string[];
+  month: string;
+  rows: SnappPayVatRow[];
+  totals: { base: number; vat: number; charged: number; commission: number; commissionVat: number; vatDue: number };
+};
+
+export async function getSnappPayVatReport(month?: string): Promise<SnappPayVatReport> {
+  await requirePermission('finance.view');
+  const sales = await prisma.snappPaySale.findMany({
+    include: { order: { select: { id: true, number: true, createdAt: true, status: true, customer: { select: { name: true, phone: true, taxId: true } } } } },
+    orderBy: { createdAt: 'asc' },
+  });
+  const live = sales.filter((sale: any) => sale.order.status !== 'CANCELLED');
+  const months = Array.from(new Set<string>(live.map((sale: any) => jalaliMonthKey(sale.order.createdAt)))).sort().reverse();
+  const chosen = month && months.includes(month) ? month : months[0] ?? jalaliMonthKey(new Date());
+  const rows: SnappPayVatRow[] = live
+    .filter((sale: any) => jalaliMonthKey(sale.order.createdAt) === chosen)
+    .map((sale: any) => {
+      const view = snappPayView(sale);
+      return {
+        orderId: sale.orderId,
+        orderNumber: sale.order.number,
+        date: sale.order.createdAt,
+        customerName: sale.order.customer?.name ?? null,
+        customerPhone: sale.order.customer?.phone ?? null,
+        customerTaxId: sale.order.customer?.taxId ?? null,
+        trackingCode: view.trackingCode,
+        base: view.baseAmount,
+        vatRate: view.vatRate,
+        vat: view.vatAmount,
+        charged: view.chargedAmount,
+        commission: view.commissionAmount,
+        commissionVat: view.commissionVatAmount,
+      };
+    });
+  const sum = (key: 'base' | 'vat' | 'charged' | 'commission' | 'commissionVat') =>
+    rows.reduce((total: number, row: any) => total + row[key], 0);
+  return {
+    months,
+    month: chosen,
+    rows,
+    totals: {
+      base: sum('base'),
+      vat: sum('vat'),
+      charged: sum('charged'),
+      commission: sum('commission'),
+      commissionVat: sum('commissionVat'),
+      /** VAT owed on these sales less the VAT credit on Snapp Pay's commission. */
+      vatDue: sum('vat') - sum('commissionVat'),
+    },
+  };
+}

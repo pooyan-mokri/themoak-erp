@@ -56,6 +56,7 @@ export const HUB_TILES: HubTile[] = [
   { href: '/dashboard/accounting/expenses', eyebrow: 'هزینه‌ها', title: 'فهرست هزینه‌ها', subtitle: 'همهٔ هزینه‌های ثبت‌شده، با بازهٔ تاریخ، جستجو و ویرایش', icon: Receipt, group: 'books' },
   { href: '/dashboard/accounting/transactions', eyebrow: 'دفتر روزنامه', title: 'تراکنش‌ها', subtitle: 'مشاهده تمام تراکنش‌های مالی', icon: BookOpen, group: 'books' },
   { href: '/dashboard/accounting/reconciliation', eyebrow: 'مغایرت‌گیری حساب‌ها', title: 'بررسی و اصلاح', subtitle: 'مقایسه موجودی ثبت‌شده با جمع تراکنش‌ها و اصلاح آن', icon: Scale, group: 'books' },
+  { href: '/dashboard/accounting/snapppay', eyebrow: 'طلب از اسنپ‌پی', title: 'تسویه اسنپ‌پی', subtitle: 'فروش‌های اقساطی، واریزهای ماهانه و مالیات برای سامانهٔ مودیان', icon: HandCoins, group: 'books' },
   { href: '/dashboard/accounting/ar-aging', eyebrow: 'طلب از مشتریان', title: 'حساب‌های دریافتنی', subtitle: 'گزارش سنی مطالبات و مشتریان بدهکار', icon: TrendingUp, group: 'books' },
   { href: '/dashboard/accounting/assets', eyebrow: 'دارایی‌ها', title: 'دارایی‌های ثابت', subtitle: 'فهرست دارایی‌ها، ارزش فعلی و ثبت استهلاک', icon: Building2, group: 'books' },
   { href: '/dashboard/accounting/shareholders', eyebrow: 'صاحبان سهام', title: 'مدیریت سهامداران', subtitle: 'تعریف صاحبان سهام و واریز سرمایه', icon: Users, group: 'books' },

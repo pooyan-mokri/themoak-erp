@@ -6,6 +6,8 @@ import { getInventoryByWarehouse } from '@/actions/inventory';
 import { POSInterface } from '@/components/sales/pos-interface';
 import { hasPermission, requireRouteAccess } from '@/lib/access';
 import { DEFAULT_SITE_WAREHOUSE_NAME, pickWithDefault } from '@/lib/site-connection';
+import { readSystemSetting } from '@/lib/system-settings';
+import { SNAPPPAY_SETTINGS_KEY, readSnappPaySettings } from '@/lib/snapppay';
 
 /** Quantity by warehouse, then product, for the cards and the cart (read with the inventory action). */
 async function stockByWarehouse(warehouseIds: string[]): Promise<Record<string, Record<string, number>> | null> {
@@ -27,14 +29,17 @@ async function stockByWarehouse(warehouseIds: string[]): Promise<Record<string, 
 export default async function POSPage({ searchParams: searchParamsPromise }: { searchParams?: Promise<{ product?: string }> }) {
   await requireRouteAccess('/dashboard/sales');
   const searchParams = (await searchParamsPromise) ?? {};
-  const [products, customers, allAccounts, warehouses, canSell, canSeeStock] = await Promise.all([
+  const [products, customers, allAccounts, warehouses, canSell, canSeeStock, snappRaw] = await Promise.all([
     getProducts(),
     getCustomers(),
     getAccountOptions(),
     getWarehouses(),
     hasPermission('sales.manage'),
     hasPermission('stock.view'),
+    readSystemSetting(SNAPPPAY_SETTINGS_KEY),
   ]);
+  // Snapp Pay at the till only when on in the settings; the rates the cashier needs, not the commission.
+  const snapp = readSnappPaySettings(snappRaw);
 
   // Filter accounts to only show Bank and Cash
   const accounts = allAccounts.filter((a: any) => a.type === 'BANK' || a.type === 'CASH');
@@ -58,6 +63,7 @@ export default async function POSPage({ searchParams: searchParamsPromise }: { s
       defaultWarehouseId={defaultWarehouseId}
       stock={stock}
       canSell={canSell}
+      snappPay={snapp.enabled ? { vatRate: snapp.vatRate, installments: snapp.installments } : null}
       initialProductId={typeof searchParams?.product === 'string' ? searchParams.product : undefined}
     />
   );

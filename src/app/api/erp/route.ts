@@ -19,6 +19,7 @@ import { PURCHASING_GET_ACTIONS, PURCHASING_POST_ACTIONS, createProduct, createP
 import { PO_PAYMENT_POST_ACTIONS, addPurchaseOrderCost, payPurchaseOrder } from '@/lib/erp-api-po-payments';
 import { listOrders, listTransactions, salesReport } from '@/lib/erp-api-reports';
 import { RECONCILE_POST_ACTIONS, reconcilePost } from '@/lib/erp-api-reconcile';
+import { NON_CASH_ACCOUNT_TYPES } from '@/lib/snapppay';
 
 // Website sales run one database transaction capped at 15 s (src/lib/site-sale.ts).
 export const maxDuration = 30;
@@ -138,7 +139,7 @@ async function getAction(req: NextRequest, key: ApiKey) {
         // EXPENSE-type accounts are P&L buckets, not money. «موجودی کل» of the
         // dashboard (src/lib/money-totals.ts): a dollar balance is dollars, in
         // toman at the latest rate; a currency with no rate stays out and is named.
-        const accounts = await prisma.account.findMany({ where: { type: { not: 'EXPENSE' } } });
+        const accounts = await prisma.account.findMany({ where: { type: { notIn: NON_CASH_ACCOUNT_TYPES } } });
         const cash = cashPosition(accounts, await latestRates(prisma));
         const totalToman = cash.total;
         const missingRates = cash.unpriced.map((row) => row.currency);

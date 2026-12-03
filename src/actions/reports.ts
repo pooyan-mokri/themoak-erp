@@ -12,11 +12,14 @@ import {
   partnerLoansOutstanding,
   rentDepositsHeld,
   supplierCreditsHeld,
+  snappPayOwed,
+  vatPayable,
   supplierPositions,
 } from '@/lib/money-totals';
 import { profitEntry } from '@/lib/profit-rows';
 import { tehranDay } from '@/lib/tehran-day';
 import { STOCK_TYPES } from '@/lib/stock-levels';
+import { NON_CASH_ACCOUNT_TYPES } from '@/lib/snapppay';
 
 // Financial Reports
 
@@ -120,8 +123,9 @@ export async function getBalanceSheet(date: Date) {
     // Every account that holds money, foreign ones at the latest rate, as the
     // dashboard's «موجودی کل» (src/lib/money-totals.ts).
     const cashAccounts = await prisma.account.findMany({
+      // What Snapp Pay owes is a receivable, below, not cash (src/lib/snapppay.ts).
       where: {
-        type: { not: 'EXPENSE' },
+        type: { notIn: NON_CASH_ACCOUNT_TYPES },
       },
       select: {
         type: true,
@@ -167,6 +171,8 @@ export async function getBalanceSheet(date: Date) {
     const partnerLoans = await partnerLoansOutstanding(prisma);
     // What suppliers owe back: cancelled or short orders' payments, not yet used (src/lib/money-totals.ts).
     const supplierCredits = await supplierCreditsHeld(prisma);
+    // What Snapp Pay owes for sales it has not yet deposited (src/lib/snapppay.ts).
+    const snappPayReceivable = await snappPayOwed(prisma);
 
     const totalAssets =
       totalCash +
@@ -176,12 +182,16 @@ export async function getBalanceSheet(date: Date) {
       suppliers.prepaid +
       rentDeposits +
       partnerLoans +
-      supplierCredits;
+      supplierCredits +
+      snappPayReceivable;
 
     // Liabilities: what is still owed to suppliers
     const accountsPayable = suppliers.payables;
 
-    const totalLiabilities = accountsPayable;
+    // VAT collected on sales, less the credit and what was paid, owed to the tax office.
+    const vatOwed = await vatPayable(prisma);
+
+    const totalLiabilities = accountsPayable + vatOwed;
 
     // Equity
     const totalEquity = totalAssets - totalLiabilities;
@@ -199,10 +209,12 @@ export async function getBalanceSheet(date: Date) {
         rentDeposits,
         partnerLoans,
         supplierCredits,
+        snappPayReceivable,
         total: totalAssets,
       },
       liabilities: {
         accountsPayable,
+        vatPayable: vatOwed,
         total: totalLiabilities,
       },
       equity: {

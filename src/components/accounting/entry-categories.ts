@@ -8,6 +8,7 @@ import {
   PARTNER_LOAN_REPAYMENT_CATEGORY,
   RENT_DEPOSIT_CATEGORY,
   RENT_DEPOSIT_RETURN_CATEGORY,
+  VAT_PAYMENT_CATEGORY,
 } from '@/lib/profit-rows';
 
 /** Stored as the English value; shown with the Persian label. */
@@ -23,6 +24,8 @@ export const EXPENSE_CATEGORIES = [
   { value: RENT_DEPOSIT_CATEGORY, label: 'ودیعه اجاره (دارایی)' },
   // Money lent to a partner, owed back (src/lib/profit-rows.ts).
   { value: PARTNER_LOAN_CATEGORY, label: 'قرض به شریک (طلب)' },
+  // VAT paid to the tax office: settles what is owed, not an expense (src/lib/profit-rows.ts).
+  { value: VAT_PAYMENT_CATEGORY, label: 'پرداخت مالیات بر ارزش افزوده (بدهی مالیاتی)' },
   { value: 'Other', label: 'سایر' },
 ];
 
@@ -49,6 +52,7 @@ export const PAYMENT_CATEGORIES = [
   'خرید تجهیزات',
   RENT_DEPOSIT_CATEGORY,
   PARTNER_LOAN_CATEGORY,
+  VAT_PAYMENT_CATEGORY,
   'هزینه حمل‌ونقل',
   'پرداخت به تامین‌کننده',
   'پرداخت به پیمانکار',

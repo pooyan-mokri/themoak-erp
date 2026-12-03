@@ -72,7 +72,7 @@ export function ReturnItemDialog({
   const [quantity, setQuantity] = useState<string>('1');
   const [accountId, setAccountId] = useState<string>('');
   const [warehouseId, setWarehouseId] = useState<string>(warehouses[0]?.id || '');
-  const [money, setMoney] = useState<(OrderMoney & { saleAccountId: string | null }) | null>(null);
+  const [money, setMoney] = useState<(OrderMoney & { saleAccountId: string | null; snappPayLeft?: number }) | null>(null);
   const [requestId, renewRequestId] = useRequestId();
 
   // The order's current money, so the refund below is the one the server will book.
@@ -96,6 +96,9 @@ export function ReturnItemDialog({
   // The returned goods take their share of the order discount with them.
   const share = money ? discountShare(money, refundAmount) : 0;
   const cashRefund = money ? returnChange(money, refundAmount).cashOut : 0;
+  // On a Snapp Pay sale the refund first comes off what Snapp Pay owes (src/lib/snapppay.ts).
+  const snappRefund = Math.min(cashRefund, money?.snappPayLeft ?? 0);
+  const tillRefund = cashRefund - snappRefund;
   // The server needs an account on every return; with no cash moving, none is shown or charged.
   const postedAccountId = accountId || money?.saleAccountId || accounts[0]?.id || '';
   const lastMessageRef = useRef<string>('');
@@ -141,7 +144,7 @@ export function ReturnItemDialog({
           <input type="hidden" name="warehouseId" value={warehouseId} />
           <input type="hidden" name="expectedCash" value={String(cashRefund)} />
           <RequestIdField value={requestId} />
-          {cashRefund <= 0 && <input type="hidden" name="accountId" value={postedAccountId} />}
+          {tillRefund <= 0 && <input type="hidden" name="accountId" value={postedAccountId} />}
 
           <div className="space-y-4 py-4">
             <div className="space-y-2">
@@ -185,7 +188,14 @@ export function ReturnItemDialog({
               )}
             </div>
 
-            {cashRefund > 0 && (
+            {snappRefund > 0 && (
+              <p className="rounded-md border bg-secondary px-3 py-2 text-[12.5px] text-muted-foreground">
+                {Math.round(snappRefund).toLocaleString('fa-IR')} تومان از طریق اسنپ‌پی به مشتری برمی‌گردد و از تسویهٔ اسنپ‌پی کم
+                می‌شود؛ مرجوعی را در پنل اسنپ‌پی هم ثبت کنید.
+              </p>
+            )}
+
+            {tillRefund > 0 && (
               <div className="space-y-2">
                 <Label htmlFor="accountId">حساب برای بازگرداندن پول *</Label>
                 <Select name="accountId" required value={accountId} onValueChange={setAccountId}>

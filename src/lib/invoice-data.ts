@@ -3,6 +3,7 @@ import { orderMoney } from '@/lib/return-math';
 import { buildInvoice, type InvoiceBill, type InvoiceSourceItem } from '@/lib/invoice-lines';
 import { formatShipTo, readSiteOrderData } from '@/lib/site-sale-data';
 import { creditBalance } from '@/lib/sales-records';
+import { snappPayView, type SnappPayView } from '@/lib/snapppay';
 
 /**
  * Everything a sale's invoice shows, read once for its page and both prints
@@ -28,6 +29,8 @@ export type InvoiceData = {
   /** The account whose card and IBAN a credit sale's invoice shows. */
   invoiceAccount: { name: string; cardNumber: string | null; sheba: string | null } | null;
   bill: InvoiceBill;
+  /** The share paid with Snapp Pay installments, when there is one (src/lib/snapppay.ts). */
+  snappPay: SnappPayView | null;
 };
 
 export async function loadInvoiceData(orderId: string): Promise<InvoiceData | null> {
@@ -37,6 +40,7 @@ export async function loadInvoiceData(orderId: string): Promise<InvoiceData | nu
       customer: { select: { id: true, name: true, phone: true, address: true } },
       invoice: { select: { id: true, invoiceNumber: true, issueDate: true, dueDate: true, status: true } },
       invoiceAccount: { select: { name: true, cardNumber: true, sheba: true } },
+      snappPay: true,
       commissions: { select: { commissionRate: true, isPaid: true } },
       siteRefunds: { select: { amount: true } },
       items: {
@@ -79,6 +83,7 @@ export async function loadInvoiceData(orderId: string): Promise<InvoiceData | nu
     ? order.siteRefunds.reduce((sum: number, refund: any) => sum + Number(refund.amount), 0)
     : 0;
 
+  const snappPay = order.snappPay && order.status !== 'CANCELLED' ? snappPayView(order.snappPay) : null;
   const bill = buildInvoice({
     totalAmount: Number(order.totalAmount),
     discount: Number(order.discount),
@@ -90,6 +95,7 @@ export async function loadInvoiceData(orderId: string): Promise<InvoiceData | nu
     commissionRate: orderMoney(order).commissionRate,
     customerCredit: order.customerId ? await creditBalance(prisma, order.customerId) : 0,
     items,
+    vat: snappPay ? { amount: snappPay.vatAmount, rate: snappPay.vatRate } : undefined,
   });
 
   return {
@@ -102,6 +108,7 @@ export async function loadInvoiceData(orderId: string): Promise<InvoiceData | nu
     shipNote: siteData?.shipTo?.note ?? null,
     invoiceAccount: order.invoiceAccount,
     bill,
+    snappPay,
   };
 }
 

@@ -68,6 +68,8 @@ interface POSInterfaceProps {
   canSell?: boolean;
   /** A product to start the cart with («فروش سریع» on the product page). */
   initialProductId?: string;
+  /** Snapp Pay installments at the till, when on in the settings (src/lib/snapppay.ts). */
+  snappPay?: { vatRate: number; installments: number } | null;
 }
 
 const fa = (n: number) => new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 0 }).format(n);
@@ -82,6 +84,7 @@ export function POSInterface({
   stock = null,
   canSell = true,
   initialProductId,
+  snappPay = null,
 }: POSInterfaceProps) {
   const router = useRouter();
   const [cart, setCart] = useState<{ product: Product; quantity: number }[]>(() => {
@@ -114,6 +117,10 @@ export function POSInterface({
   // The selected customer's credit account, which can pay part of the sale without cash.
   const [customerCredit, setCustomerCredit] = useState(0);
   const [creditUsed, setCreditUsed] = useState<string>('0');
+  // The share paid with Snapp Pay installments, before VAT; Snapp Pay owes it, not the customer.
+  const [useSnappPay, setUseSnappPay] = useState(false);
+  const [snappAmount, setSnappAmount] = useState<string>('0');
+  const [snappTracking, setSnappTracking] = useState('');
 
   useEffect(() => {
     setCustomerCredit(0);
@@ -165,6 +172,9 @@ export function POSInterface({
   const creditVal = Math.max(0, Number(creditUsed) || 0);
   const creditMax = creditUsable(customerCredit, finalAmount);
   const creditTooMuch = creditVal > creditMax + 0.01;
+  const snappVal = useSnappPay ? Math.max(0, Math.round(Number(snappAmount) || 0)) : 0;
+  // What the customer pays Snapp Pay: the share with VAT on top. The cashier enters this in Snapp Pay.
+  const snappVat = snappPay ? Math.round((snappVal * snappPay.vatRate) / 100) : 0;
 
   const customer = customers.find((c) => c.id === selectedCustomer);
   const warehouse = warehouses.find((w) => w.id === selectedWarehouse);
@@ -190,6 +200,9 @@ export function POSInterface({
     setReceiptUrl('');
     setIsCartOpen(false);
     setCreditUsed('0');
+    setUseSnappPay(false);
+    setSnappAmount('0');
+    setSnappTracking('');
     setIsCheckoutOpen(true);
   };
 
@@ -197,7 +210,22 @@ export function POSInterface({
   const handleCreditChange = (value: string) => {
     setCreditUsed(value);
     if (!isCreditSale && !paidEdited) {
-      setPaidAmount(Math.max(0, finalAmount - (Number(value) || 0)).toString());
+      setPaidAmount(Math.max(0, finalAmount - (Number(value) || 0) - snappVal).toString());
+    }
+  };
+
+  // Snapp Pay pays what is left after credit, unless the cashier types less; cash pays the rest.
+  const handleSnappToggle = (checked: boolean) => {
+    setUseSnappPay(checked);
+    setPaidEdited(false);
+    const snapp = checked ? Math.max(0, finalAmount - creditVal) : 0;
+    setSnappAmount(String(snapp));
+    if (!isCreditSale) setPaidAmount(Math.max(0, finalAmount - creditVal - snapp).toString());
+  };
+  const handleSnappAmountChange = (value: string) => {
+    setSnappAmount(value);
+    if (!isCreditSale && !paidEdited) {
+      setPaidAmount(Math.max(0, finalAmount - creditVal - (Number(value) || 0)).toString());
     }
   };
 
@@ -208,8 +236,14 @@ export function POSInterface({
       const discountVal = Number(value) || 0;
       const newFinalAmount = totalAmount - discountVal;
       // Auto-update paidAmount to match the new final amount after discount
-      // This ensures the paid amount reflects the discount
-      setPaidAmount(Math.max(0, newFinalAmount - creditVal).toString());
+      // This ensures the paid amount reflects the discount. Snapp Pay keeps paying the rest.
+      if (useSnappPay) {
+        const snapp = Math.max(0, newFinalAmount - creditVal);
+        setSnappAmount(String(snapp));
+        setPaidAmount('0');
+      } else {
+        setPaidAmount(Math.max(0, newFinalAmount - creditVal).toString());
+      }
     }
   };
 
@@ -227,7 +261,9 @@ export function POSInterface({
     setIsCreditSale(checked);
     setPaidEdited(false);
     if (checked) {
-      // Credit sale: no payment now
+      // Credit sale: no payment now, and none with Snapp Pay
+      setUseSnappPay(false);
+      setSnappAmount('0');
       setPaidAmount('0');
     } else {
       // Regular sale: full payment
@@ -242,7 +278,7 @@ export function POSInterface({
     }
 
     const discountVal = Number(discount) || 0;
-    const paidVal = paidAmount === '' ? (totalAmount - discountVal - creditVal) : Number(paidAmount);
+    const paidVal = paidAmount === '' ? (totalAmount - discountVal - creditVal - snappVal) : Number(paidAmount);
 
     if (creditTooMuch) {
       toast.error(`از اعتبار مشتری حداکثر ${fa(creditMax)} تومان قابل استفاده است.`);
@@ -258,6 +294,11 @@ export function POSInterface({
 
     if (!selectedWarehouse) {
       toast.error('لطفا انبار فروش را انتخاب کنید.');
+      return;
+    }
+
+    if (useSnappPay && snappVal <= 0) {
+      toast.error('مبلغ پرداخت با اسنپ‌پی را وارد کنید.');
       return;
     }
 
@@ -280,6 +321,8 @@ export function POSInterface({
       invoiceAccountId: invoiceAccountId || undefined,
       requestId,
       creditUsed: creditVal,
+      snappPayAmount: snappVal,
+      snappPayTrackingCode: useSnappPay ? snappTracking : undefined,
       // A sale with nothing paid has no money row to carry a receipt.
       receiptUrl: paidVal > 0 && receiptUrl ? receiptUrl : undefined,
     });
@@ -298,7 +341,7 @@ export function POSInterface({
     }
   };
 
-  const debt = finalAmount - creditVal - (paidAmount === '' ? finalAmount - creditVal : Number(paidAmount));
+  const debt = finalAmount - creditVal - snappVal - (paidAmount === '' ? finalAmount - creditVal - snappVal : Number(paidAmount));
 
   // On a phone the cart is a sheet: open it when the first item goes in.
   const handleAddToCart = (product: Product) => {
@@ -624,6 +667,47 @@ export function POSInterface({
               </div>
             )}
 
+            {/* Snapp Pay installments: Snapp Pay owes this share and deposits it, less its commission, next month. */}
+            {snappPay && !isCreditSale && (
+              <div className="space-y-2 rounded-md border p-3">
+                <div className="flex items-center gap-2">
+                  <Checkbox id="snappPay" checked={useSnappPay} onCheckedChange={(checked) => handleSnappToggle(checked === true)} />
+                  <label htmlFor="snappPay" className="cursor-pointer text-[13.5px] font-medium leading-none">
+                    پرداخت اقساطی با اسنپ‌پی ({fa(snappPay.installments)} قسط)
+                  </label>
+                </div>
+                {useSnappPay && (
+                  <div className="space-y-3 pt-1">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div className="space-y-1.5">
+                        <Label htmlFor="snappAmount">سهم اسنپ‌پی از قیمت (تومان)</Label>
+                        <Input
+                          id="snappAmount"
+                          type="number"
+                          min="0"
+                          value={snappAmount}
+                          onChange={(e) => handleSnappAmountChange(e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label htmlFor="snappTracking">کد پیگیری اسنپ‌پی</Label>
+                        <Input
+                          id="snappTracking"
+                          dir="ltr"
+                          value={snappTracking}
+                          onChange={(e) => setSnappTracking(e.target.value)}
+                        />
+                      </div>
+                    </div>
+                    <div className="flex items-baseline justify-between rounded-md bg-brand-soft px-3 py-2 text-[13px] text-brand">
+                      <span>مبلغ ثبت در اسنپ‌پی (با {fa(snappPay.vatRate)}٪ مالیات)</span>
+                      <span className="text-[15px] font-medium tabular-nums">{fa(snappVal + snappVat)} تومان</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             <TagInput
               label="تگ‌ها (اختیاری)"
               placeholder="مثلا: عمده، تخفیف ویژه..."
@@ -652,6 +736,18 @@ export function POSInterface({
                   <dt className="text-muted-foreground">از اعتبار مشتری</dt>
                   <dd className="tabular-nums">− {fa(creditVal)}</dd>
                 </div>
+              )}
+              {snappVal > 0 && (
+                <>
+                  <div className="flex justify-between">
+                    <dt className="text-muted-foreground">با اسنپ‌پی</dt>
+                    <dd className="tabular-nums">− {fa(snappVal)}</dd>
+                  </div>
+                  <div className="flex justify-between">
+                    <dt className="text-muted-foreground">مالیات بر ارزش افزوده سهم اسنپ‌پی</dt>
+                    <dd className="tabular-nums">+ {fa(snappVat)}</dd>
+                  </div>
+                </>
               )}
               {debt > 0 && (
                 <div className="flex justify-between rounded-md bg-warning-soft px-3 py-2 text-warning">

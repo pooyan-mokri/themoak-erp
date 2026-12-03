@@ -26,10 +26,14 @@ interface BalanceSheetData {
     partnerLoans?: number;
     /** What suppliers owe back (their credits); shown only when not 0. */
     supplierCredits?: number;
+    /** What Snapp Pay owes for sales it has not deposited yet; shown only when not 0. */
+    snappPayReceivable?: number;
     total: number;
   };
   liabilities: {
     accountsPayable: number;
+    /** VAT owed to the tax office; shown only when not 0. */
+    vatPayable?: number;
     total: number;
   };
   equity: {
@@ -98,6 +102,7 @@ export function BalanceSheetReport({ data }: BalanceSheetReportProps) {
     { name: 'ودیعه‌ها', value: assets.rentDeposits ?? 0 },
     ...(assets.partnerLoans ? [{ name: 'طلب از شرکا', value: assets.partnerLoans }] : []),
     ...(assets.supplierCredits ? [{ name: 'طلب از تأمین‌کنندگان', value: assets.supplierCredits }] : []),
+    ...(assets.snappPayReceivable ? [{ name: 'طلب از اسنپ‌پی (تسویه‌نشده)', value: assets.snappPayReceivable }] : []),
   ];
   const positive = assetBreakdown.reduce((sum, part) => sum + Math.max(0, part.value), 0);
 
@@ -152,7 +157,11 @@ export function BalanceSheetReport({ data }: BalanceSheetReportProps) {
       <div className="grid gap-4 md:grid-cols-2">
         <Block title="دارایی‌ها" total={assets.total} rows={assetRows} />
         <div className="space-y-4">
-          <Block title="بدهی‌ها" total={liabilities.total} rows={[{ label: 'حساب‌های پرداختنی', value: liabilities.accountsPayable }]} />
+          <Block title="بدهی‌ها" total={liabilities.total} rows={[
+              { label: 'حساب‌های پرداختنی', value: liabilities.accountsPayable },
+              ...(liabilities.vatPayable ? [{ label: 'مالیات بر ارزش افزوده پرداختنی', value: liabilities.vatPayable }] : []),
+            ]}
+          />
           <div className="overflow-hidden rounded-lg border bg-card">
             <div className="flex h-11 items-center justify-between bg-brand-soft px-4 font-medium text-brand">
               <span>سرمایه</span>

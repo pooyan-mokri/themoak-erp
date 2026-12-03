@@ -13,6 +13,7 @@ import { DUPLICATE_REQUEST_MESSAGE, isDuplicateRequest, readRequestId } from '@/
 import { CASH_CHANGED_MESSAGE, lineValue, orderMoney, returnChange } from '@/lib/return-math';
 import { assertNoOpenAudit } from '@/lib/audit-stock-lock';
 import { reverseCogs } from '@/lib/cogs';
+import { refundSnappPayShare } from '@/lib/snapppay';
 
 const OrderReturnSchema = z.object({
   orderId: z.string().min(1, 'شناسه سفارش الزامی است'),
@@ -145,9 +146,24 @@ export async function returnOrderItem(prevState: any, formData: FormData) {
         throw new Error(CASH_CHANGED_MESSAGE);
       }
 
-      // 4. Cash refund leg (skipped entirely when nothing leaves the account)
+      // 4a. On a Snapp Pay sale, the refund first comes off what Snapp Pay owes:
+      //     Snapp Pay refunds the customer and deposits that much less (src/lib/snapppay.ts).
+      const snappRefund =
+        cashRefund > 0
+          ? await refundSnappPayShare(tx, {
+              orderId,
+              orderNumber: order.number,
+              customerId: order.customerId,
+              refund: cashRefund,
+              date: new Date(),
+              clientRequestId: requestId,
+            })
+          : 0;
+      const tillRefund = cashRefund - snappRefund;
+
+      // 4b. Cash refund leg (skipped entirely when nothing leaves the account)
       let transactionId: string | undefined;
-      if (cashRefund > 0) {
+      if (tillRefund > 0) {
         const account = await tx.account.findUnique({ where: { id: accountId } });
         if (!account) {
           throw new Error('حساب یافت نشد.');
@@ -170,7 +186,7 @@ export async function returnOrderItem(prevState: any, formData: FormData) {
           }
           rate = Number(latestRate.rateToToman);
         }
-        const amountInAccountCurrency = cashRefund / rate;
+        const amountInAccountCurrency = tillRefund / rate;
 
         const customerLabel = order.customer?.name ?? 'مشتری عمومی';
         const transaction = await tx.transaction.create({
@@ -179,11 +195,12 @@ export async function returnOrderItem(prevState: any, formData: FormData) {
             amount: new Prisma.Decimal(amountInAccountCurrency),
             currency: account.currency,
             rateSnapshot: new Prisma.Decimal(rate),
-            amountInToman: new Prisma.Decimal(cashRefund),
+            amountInToman: new Prisma.Decimal(tillRefund),
             accountId,
             customerId: order.customerId ?? undefined,
             orderId,
-            clientRequestId: requestId ?? undefined,
+            // A Snapp Pay refund row carries the requestId when there is one.
+            clientRequestId: snappRefund > 0 ? undefined : requestId ?? undefined,
             description: `عودت کالا - سفارش #${order.number} - ${customerLabel} - ${orderItem.product.name}`,
             category: 'Return',
             date: new Date(),
@@ -353,7 +370,9 @@ export async function getOrderMoney(orderId: string) {
     });
     saleAccountId = payment?.accountId ?? null;
   }
-  return { ...orderMoney(order), saleAccountId };
+  // What a refund would take off Snapp Pay first, on a Snapp Pay sale.
+  const snapp = await prisma.snappPaySale.findUnique({ where: { orderId }, select: { baseAmount: true } });
+  return { ...orderMoney(order), saleAccountId, snappPayLeft: snapp ? Number(snapp.baseAmount) : 0 };
 }
 
 export async function getAllOrderReturns(limit = 200) {

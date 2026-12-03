@@ -6,6 +6,9 @@
  */
 export const ACTIVITY_LABELS: Record<string, string> = {
   CREATE_USER: 'ایجاد کاربر',
+  UPDATE_SNAPPPAY_SETTINGS: 'تنظیمات اسنپ‌پی',
+  SNAPPPAY_SETTLEMENT: 'تسویه اسنپ‌پی',
+  UNDO_SNAPPPAY_SETTLEMENT: 'برگرداندن تسویه اسنپ‌پی',
   UPDATE_USER: 'ویرایش کاربر',
   UPDATE_ROLE: 'تغییر نقش کاربر',
   DELETE_USER: 'حذف کاربر',
