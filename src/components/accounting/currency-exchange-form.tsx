@@ -20,6 +20,7 @@ import { RequestIdField, useRequestId } from '@/components/ui/request-id';
 import { accountLabel } from '@/lib/account-label';
 import { cn } from '@/lib/utils';
 import { localDateString } from '@/lib/date-utils';
+import { ReceiptUpload } from '@/components/accounting/receipt-upload';
 
 const initialState = {
   message: '',
@@ -61,6 +62,7 @@ export function CurrencyExchangeForm({ accounts }: CurrencyExchangeFormProps) {
   const [targetAmount, setTargetAmount] = useState<string>('');
   const [exchangeRate, setExchangeRate] = useState<string>('');
   const [date, setDate] = useState<string>('');
+  const [receiptUrl, setReceiptUrl] = useState('');
 
   const clearTrade = () => {
     setSourceAccountId('');
@@ -76,6 +78,7 @@ export function CurrencyExchangeForm({ accounts }: CurrencyExchangeFormProps) {
     if (!state.success) return;
     clearTrade();
     setDate('');
+    setReceiptUrl('');
     renewRequestId();
   }, [state, renewRequestId]);
 
@@ -188,6 +191,7 @@ export function CurrencyExchangeForm({ accounts }: CurrencyExchangeFormProps) {
 
       <form key={requestId} action={dispatch}>
         <RequestIdField value={requestId} />
+        <input type="hidden" name="receiptUrl" value={receiptUrl} />
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             {/* Source Account */}
@@ -379,6 +383,16 @@ export function CurrencyExchangeForm({ accounts }: CurrencyExchangeFormProps) {
               name="description"
               placeholder="توضیحات معامله..."
               rows={3}
+            />
+          </div>
+
+          {/* Receipt: the same file goes on both legs of the exchange. */}
+          <div className="space-y-1.5">
+            <Label>پیوست / رسید (اختیاری)</Label>
+            <ReceiptUpload
+              currentUrl={receiptUrl}
+              onUploadComplete={(url) => setReceiptUrl(url)}
+              onRemove={() => setReceiptUrl('')}
             />
           </div>
 

@@ -17,8 +17,9 @@ import { formatJalaliDate } from '@/lib/date-utils';
 import { Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useRouter } from 'next/navigation';
-import { deleteCurrencyExchange } from '@/actions/currency-exchange';
+import { attachExchangeReceipt, deleteCurrencyExchange, removeExchangeReceipt } from '@/actions/currency-exchange';
 import { CurrencyExchangeEditDialog } from './currency-exchange-edit-dialog';
+import { TransactionReceipt } from './transaction-receipt';
 
 interface CurrencyExchangeHistoryProps {
   history: Array<{
@@ -34,10 +35,13 @@ interface CurrencyExchangeHistoryProps {
     targetCurrency: Currency | null;
     exchangeRate: number;
     description?: string;
+    receiptUrl?: string | null;
     complete: boolean;
   }>;
   /** May correct or remove a recorded exchange (admin only). */
   isAdmin?: boolean;
+  /** May attach a receipt to an exchange that has none (finance.manage). */
+  canManage?: boolean;
   accounts?: Array<{ id: string; name: string; currency: Currency }>;
 }
 
@@ -49,7 +53,7 @@ function kindOf(source: Currency | null, target: Currency | null) {
   return '—';
 }
 
-export function CurrencyExchangeHistory({ history, isAdmin = false, accounts = [] }: CurrencyExchangeHistoryProps) {
+export function CurrencyExchangeHistory({ history, isAdmin = false, canManage = false, accounts = [] }: CurrencyExchangeHistoryProps) {
   const router = useRouter();
 
   const formatCurrency = (amount: number | null, currency: Currency | null) => {
@@ -105,6 +109,7 @@ export function CurrencyExchangeHistory({ history, isAdmin = false, accounts = [
                 <th className="h-9 bg-secondary px-3 text-start text-xs font-normal text-muted-foreground">واریز به</th>
                 <th className="h-9 bg-secondary px-3 text-end text-xs font-normal text-muted-foreground">نرخ تبدیل</th>
                 <th className="h-9 bg-secondary px-3 text-start text-xs font-normal text-muted-foreground">توضیحات</th>
+                <th className="h-9 bg-secondary px-3 text-start text-xs font-normal text-muted-foreground">پیوست</th>
                 {isAdmin && <th className="h-9 w-[92px] bg-secondary px-3" />}
               </tr>
             </thead>
@@ -127,6 +132,16 @@ export function CurrencyExchangeHistory({ history, isAdmin = false, accounts = [
                   <td className="px-3 py-2 text-end tabular-nums">{formatNumber(exchange.exchangeRate)}</td>
                   <td className="max-w-[220px] truncate px-3 py-2 text-[12.5px] text-muted-foreground" title={exchange.description}>
                     {exchange.description || '—'}
+                  </td>
+                  <td className="px-3 py-1">
+                    <TransactionReceipt
+                      transactionId={exchange.id}
+                      receiptUrl={exchange.receiptUrl}
+                      canAttach={canManage}
+                      canReplace={isAdmin}
+                      attach={(ref) => attachExchangeReceipt(exchange.id, ref)}
+                      remove={() => removeExchangeReceipt(exchange.id)}
+                    />
                   </td>
                   {isAdmin && (
                     <td className="px-3 py-2">

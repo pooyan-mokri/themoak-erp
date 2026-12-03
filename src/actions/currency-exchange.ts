@@ -10,6 +10,10 @@ import { DUPLICATE_REQUEST_MESSAGE, isDuplicateRequest, readRequestId } from '@/
 import { randomUUID } from 'node:crypto';
 import { readEntryDate } from '@/lib/entry-date';
 import { bankCheckLock } from '@/lib/bank-check-lock';
+import { auth } from '@/auth';
+import { logActivity } from '@/lib/activity-log';
+import { INVALID_RECEIPT_MESSAGE, isReceiptRef, readReceiptRef } from '@/lib/receipt-ref';
+import { deleteReceiptFile } from '@/lib/receipt-storage';
 
 // --- Schemas ---
 
@@ -182,6 +186,8 @@ async function requireAdmin(): Promise<{ success: false; message: string; errors
  * Writes one exchange: the two legs and the two balances, inside `tx`.
  * With `existing`, the legs of that exchange are rewritten instead of created,
  * so an edit keeps the same documents. The caller reverses the old balances first.
+ * A receipt given with a new exchange goes on both legs, like a transfer's; an
+ * edit leaves the receipt the legs have.
  */
 async function applyExchange(
   tx: any,
@@ -189,6 +195,7 @@ async function applyExchange(
   groupId: string,
   existing?: ExchangePair,
   requestId?: string | null,
+  receiptUrl?: string,
 ) {
   const {
     sourceAccountId,
@@ -262,6 +269,7 @@ async function applyExchange(
     date: transactionDate,
     category: EXCHANGE_CATEGORY,
     exchangeGroupId: groupId,
+    ...(receiptUrl ? { receiptUrl } : {}),
   });
 
   const sourceData = {
@@ -336,13 +344,16 @@ export async function exchangeCurrency(prevState: any, formData: FormData) {
   }
 
   const requestId = readRequestId(formData.get('requestId'));
+  // An uploaded receipt or none (src/lib/receipt-ref.ts).
+  const receiptUrl = readReceiptRef(formData.get('receiptUrl'));
+  if (receiptUrl === null) return { message: INVALID_RECEIPT_MESSAGE, errors: {}, success: false };
 
   try {
     if (requestId && (await prisma.transaction.findUnique({ where: { clientRequestId: requestId }, select: { id: true } }))) {
       return { message: DUPLICATE_REQUEST_MESSAGE, errors: {}, success: true };
     }
     await prisma.$transaction(async (tx: any) => {
-      await applyExchange(tx, validatedFields.data, randomUUID(), undefined, requestId);
+      await applyExchange(tx, validatedFields.data, randomUUID(), undefined, requestId, receiptUrl);
     });
   } catch (error: any) {
     // The same submission a second time: it was booked once, by the first.
@@ -494,6 +505,8 @@ export type ExchangeHistoryRow = {
   targetCurrency: Currency | null;
   exchangeRate: number;
   description?: string;
+  /** The exchange's receipt (on both legs; a leg's own when only one has it). */
+  receiptUrl: string | null;
   /** False when only one leg of the exchange is in the books. */
   complete: boolean;
 };
@@ -523,6 +536,7 @@ export async function getCurrencyExchangeHistory(): Promise<ExchangeHistoryRow[]
         targetCurrency: target?.currency ?? null,
         exchangeRate: Number(known.rateSnapshot),
         description: known.description ?? undefined,
+        receiptUrl: source?.receiptUrl ?? target?.receiptUrl ?? null,
         complete: Boolean(source && target),
       };
     });
@@ -530,4 +544,101 @@ export async function getCurrencyExchangeHistory(): Promise<ExchangeHistoryRow[]
     console.error('Error fetching currency exchange history:', error);
     return [];
   }
+}
+
+type ReceiptResult = { success: boolean; message: string };
+
+/** The legs of the exchange `id` names, locked, with the receipts they have now. */
+async function lockedLegsWithReceipts(tx: any, id: string) {
+  const legs = await lockLegs(tx, await loadExchange(tx, id));
+  const ids = [legs.source?.id, legs.target?.id].filter(Boolean) as string[];
+  const rows: Array<{ id: string; receiptUrl: string | null; description: string | null }> = await tx.transaction.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, receiptUrl: true, description: true },
+  });
+  return { ids, rows };
+}
+
+/**
+ * Attach an uploaded receipt (src/actions/upload.ts) to a recorded exchange:
+ * it goes on both legs, as one given with the form does. An exchange that has
+ * one keeps it: only an admin replaces it, as with any money row.
+ */
+export async function attachExchangeReceipt(id: string, ref: string): Promise<ReceiptResult> {
+  const denied = await checkPermission('finance.manage');
+  if (denied) return { success: false, message: denied.message };
+  if (!isReceiptRef(ref)) return { success: false, message: INVALID_RECEIPT_MESSAGE };
+  const role = await getCurrentRole();
+
+  let replaced = false;
+  let label = id;
+  try {
+    await prisma.$transaction(async (tx: any) => {
+      const { ids, rows } = await lockedLegsWithReceipts(tx, id);
+      replaced = rows.some((row) => row.receiptUrl);
+      label = rows[0]?.description ?? id;
+      if (replaced && role !== 'ADMIN') {
+        throw new ExchangeRefusal('این معامله رسید دارد؛ فقط مدیر سیستم می‌تواند آن را عوض کند.');
+      }
+      if (await tx.transaction.findFirst({ where: { receiptUrl: ref, id: { notIn: ids } }, select: { id: true } })) {
+        throw new ExchangeRefusal('این فایل به تراکنش دیگری وصل است؛ فایل را دوباره آپلود کنید.');
+      }
+      await tx.transaction.updateMany({ where: { id: { in: ids } }, data: { receiptUrl: ref } });
+    });
+  } catch (error: unknown) {
+    console.error('Error attaching currency exchange receipt:', error);
+    return {
+      success: false,
+      message: error instanceof ExchangeRefusal ? error.message : 'خطا در ثبت رسید معامله ارز.',
+    };
+  }
+
+  const session = await auth();
+  await logActivity(
+    session?.user?.id,
+    replaced ? 'REPLACE_RECEIPT' : 'ATTACH_RECEIPT',
+    `رسید معامله ارز ${replaced ? 'تعویض' : 'ضمیمه'} شد: ${label}`,
+  );
+  revalidatePath('/dashboard', 'layout');
+  return { success: true, message: replaced ? 'رسید تعویض شد.' : 'رسید ثبت شد.' };
+}
+
+/** Take the receipt off both legs of an exchange and delete the file. Admin only. */
+export async function removeExchangeReceipt(id: string): Promise<ReceiptResult> {
+  const denied = await requireAdmin();
+  if (denied) return { success: false, message: 'دسترسی غیرمجاز — فقط مدیر سیستم می‌تواند رسید را حذف کند.' };
+
+  let refs: string[] = [];
+  let label = id;
+  try {
+    await prisma.$transaction(async (tx: any) => {
+      const { ids, rows } = await lockedLegsWithReceipts(tx, id);
+      refs = [...new Set(rows.map((row) => row.receiptUrl).filter(Boolean) as string[])];
+      label = rows[0]?.description ?? id;
+      if (refs.length === 0) throw new ExchangeRefusal('این معامله رسیدی ندارد.');
+      await tx.transaction.updateMany({ where: { id: { in: ids } }, data: { receiptUrl: null } });
+    });
+  } catch (error: unknown) {
+    console.error('Error removing currency exchange receipt:', error);
+    return {
+      success: false,
+      message: error instanceof ExchangeRefusal ? error.message : 'خطا در حذف رسید معامله ارز.',
+    };
+  }
+
+  // A file no row points at any more goes too; one still on another row stays.
+  for (const ref of refs) {
+    if (!isReceiptRef(ref)) continue;
+    if (await prisma.transaction.findFirst({ where: { receiptUrl: ref }, select: { id: true } })) continue;
+    try {
+      await deleteReceiptFile(ref);
+    } catch (error) {
+      console.error('[Receipts] delete file:', error);
+    }
+  }
+
+  const session = await auth();
+  await logActivity(session?.user?.id, 'REMOVE_RECEIPT', `رسید معامله ارز حذف شد: ${label}`);
+  revalidatePath('/dashboard', 'layout');
+  return { success: true, message: 'رسید حذف شد.' };
 }
