@@ -28,7 +28,6 @@ import { categoryLabel as categoryName } from '@/lib/category-labels';
 import { formatJalaliDate, getStartOfJalaliYear } from '@/lib/date-utils';
 import { toLatinDigits } from '@/lib/digits';
 import { cn } from '@/lib/utils';
-import { accountLabel } from '@/lib/account-label';
 import { currencyName } from './amount-words';
 import { ExpenseEditDialog } from './expense-edit-dialog';
 
