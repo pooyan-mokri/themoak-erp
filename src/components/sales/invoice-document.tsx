@@ -164,6 +164,13 @@ export function InvoiceDocument({
           </div>
         )}
 
+        {data.moadianTaxId && (
+          <p className="mb-6 text-sm">
+            <span className="text-gray-500 ml-2">شمارهٔ منحصربه‌فرد مالیاتی (سامانهٔ مودیان):</span>
+            <span className="font-mono" dir="ltr">{data.moadianTaxId}</span>
+          </p>
+        )}
+
         {/* Bank account info for credit sales */}
         {account && (account.cardNumber || account.sheba) && (
           <div className="mb-6 p-4 border rounded-lg bg-secondary print:bg-secondary">

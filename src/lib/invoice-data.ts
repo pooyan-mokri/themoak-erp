@@ -31,6 +31,8 @@ export type InvoiceData = {
   bill: InvoiceBill;
   /** The share paid with Snapp Pay installments, when there is one (src/lib/snapppay.ts). */
   snappPay: SnappPayView | null;
+  /** The شماره منحصر به فرد مالیاتی of the invoice accepted by سامانه مودیان and not cancelled, if any. */
+  moadianTaxId: string | null;
 };
 
 export async function loadInvoiceData(orderId: string): Promise<InvoiceData | null> {
@@ -41,6 +43,7 @@ export async function loadInvoiceData(orderId: string): Promise<InvoiceData | nu
       invoice: { select: { id: true, invoiceNumber: true, issueDate: true, dueDate: true, status: true } },
       invoiceAccount: { select: { name: true, cardNumber: true, sheba: true } },
       snappPay: true,
+      moadianInvoices: { where: { status: 'SUCCESS' }, select: { id: true, kind: true, taxId: true, cancelsId: true }, orderBy: { createdAt: 'desc' } },
       commissions: { select: { commissionRate: true, isPaid: true } },
       siteRefunds: { select: { amount: true } },
       items: {
@@ -109,7 +112,13 @@ export async function loadInvoiceData(orderId: string): Promise<InvoiceData | nu
     invoiceAccount: order.invoiceAccount,
     bill,
     snappPay,
+    moadianTaxId: acceptedTaxId(order.moadianInvoices),
   };
+}
+
+function acceptedTaxId(rows: Array<{ id: string; kind: string; taxId: string; cancelsId: string | null }>): string | null {
+  const cancelled = new Set(rows.filter((row) => row.kind === 'CANCEL').map((row) => row.cancelsId));
+  return rows.find((row) => row.kind === 'ORIGINAL' && !cancelled.has(row.id))?.taxId ?? null;
 }
 
 /** The order an invoice bills. */

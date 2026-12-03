@@ -195,6 +195,8 @@ model Product {
   updatedAt          DateTime                 @updatedAt
   productType        ProductType              @default(SALEABLE)
   barcode            String?                  @unique
+  /// شناسهٔ کالا/خدمت of the tax organization (13 digits), for سامانه مودیان.
+  taxGoodsId         String?
   fixedAssets        FixedAsset?
   inventory          Inventory[]
   auditItems         InventoryAuditItem[]
@@ -485,6 +487,45 @@ model Order {
   consignmentChannel   ConsignmentChannel?     @relation(fields: [consignmentChannelId], references: [id])
   customerCredits      CustomerCredit[]
   snappPay             SnappPaySale?
+  moadianInvoices      MoadianInvoice[]
+}
+
+/// One invoice sent to the tax organization's سامانه مودیان (src/lib/moadian/*).
+/// The serial is never reused for the fiscal memory: it is in the tax id, and a
+/// tax id once sent cannot be taken back, only cancelled by another invoice.
+model MoadianInvoice {
+  id              String           @id @default(cuid())
+  orderId         String
+  /// ORIGINAL (ins 1) or CANCEL (ins 3).
+  kind            String
+  /// SANDBOX or PRODUCTION.
+  environment     String
+  memoryId        String
+  serial          Int
+  taxId           String           @unique
+  /// The requestTraceId it was sent under; how it is looked up.
+  uid             String           @unique
+  referenceNumber String?
+  /// PENDING (built, not yet accepted for processing), IN_PROGRESS, SUCCESS, FAILED, NOT_FOUND, SEND_ERROR.
+  status          String           @default("PENDING")
+  /// For a cancellation: the invoice it cancels.
+  cancelsId       String?
+  /// The invoice JSON as signed.
+  payload         Json
+  errors          Json?
+  warnings        Json?
+  sentAt          DateTime?
+  checkedAt       DateTime?
+  createdById     String?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  order           Order            @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  cancels         MoadianInvoice?  @relation("MoadianCancellation", fields: [cancelsId], references: [id])
+  cancelledBy     MoadianInvoice[] @relation("MoadianCancellation")
+
+  @@unique([memoryId, serial])
+  @@index([orderId])
+  @@index([status])
 }
 
 /// The part of a store sale the customer paid with Snapp Pay installments (src/lib/snapppay.ts).

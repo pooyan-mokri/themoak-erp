@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { ArrowUpLeft, Bot, Building2, CreditCard, DatabaseBackup, Globe, UserRound, Users } from 'lucide-react';
+import { ArrowUpLeft, Bot, Building2, CreditCard, DatabaseBackup, Globe, Landmark, UserRound, Users } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 const SECTIONS = [
@@ -12,6 +12,7 @@ const SECTIONS = [
   { href: '/dashboard/settings/backup', label: 'بک‌آپ', icon: DatabaseBackup, admin: true },
   { href: '/dashboard/settings/site', label: 'اتصال سایت', icon: Globe, admin: true },
   { href: '/dashboard/settings/snapppay', label: 'اسنپ‌پی (اقساطی)', icon: CreditCard, admin: true },
+  { href: '/dashboard/settings/moadian', label: 'سامانه مودیان', icon: Landmark, admin: true },
   // The AI provider settings live on the assistant page, above its chat.
   { href: '/dashboard/assistant', label: 'دستیار هوش مصنوعی', icon: Bot, admin: true, away: true },
 ];

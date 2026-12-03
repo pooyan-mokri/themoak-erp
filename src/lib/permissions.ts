@@ -159,6 +159,7 @@ export const ROUTE_PERMISSIONS = {
   '/dashboard/settings/backup': ['settings.manage'],
   '/dashboard/settings/site': ['settings.manage'],
   '/dashboard/settings/snapppay': ['settings.manage'],
+  '/dashboard/settings/moadian': ['settings.manage'],
   '/dashboard/admin': ['users.manage'],
 } as const satisfies Record<string, readonly Permission[]>;
 

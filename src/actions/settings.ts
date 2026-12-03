@@ -8,6 +8,12 @@ import { Role } from '@prisma/client';
 import { SITE_SETTING_KEYS } from '@/lib/site-connection';
 import { readSystemSetting } from '@/lib/system-settings';
 
+/**
+ * Settings with their own page, which validates them: never read or written
+ * through the generic actions. The Moadian credentials hold the signing key.
+ */
+const OWN_PAGE_SETTING_KEYS: readonly string[] = [...SITE_SETTING_KEYS, 'snapppay', 'moadian', 'moadian.credentials'];
+
 /** The logo and the invoice header: every signed-in user needs them. Every other key is for an admin only. */
 const SIGNED_IN_SETTING_KEYS = ['company_info'];
 
@@ -15,7 +21,7 @@ export async function getSetting(key: string) {
   // These actions are imported by a client component, so they are reachable
   // from the browser. The site connection holds the webhook secret and has its
   // own admin-only actions: never serve it here.
-  if (SITE_SETTING_KEYS.includes(key)) return undefined;
+  if (OWN_PAGE_SETTING_KEYS.includes(key)) return undefined;
   // Server code that needs another key (the FTP password) uses readSystemSetting.
   const session = await auth();
   if (!session?.user) return undefined;
@@ -32,7 +38,7 @@ export async function getSetting(key: string) {
 }
 
 export async function saveSetting(key: string, value: any) {
-  if (SITE_SETTING_KEYS.includes(key)) {
+  if (OWN_PAGE_SETTING_KEYS.includes(key)) {
     return { success: false, error: 'این تنظیم فقط از صفحهٔ خودش تغییر می‌کند.' };
   }
   const session = await auth();
