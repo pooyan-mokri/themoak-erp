@@ -42,6 +42,22 @@ export const PARTNER_LOAN_REPAYMENT_CATEGORY = 'بازپرداخت قرض شری
  */
 export const PARTNER_WITHDRAWAL_CATEGORY = 'برداشت شریک';
 
+/**
+ * Value added tax (src/lib/snapppay.ts) is the tax office's money passing
+ * through, never revenue or expense:
+ *  - SALES_VAT_CATEGORY: the VAT a customer paid on top of a sale (INCOME; a
+ *    refund's share comes back as EXPENSE). Owed to the tax office.
+ *  - INPUT_VAT_CATEGORY: the VAT a supplier charged us, today Snapp Pay on its
+ *    commission (EXPENSE; a refund's share comes back as INCOME). A credit
+ *    against what is owed.
+ *  - VAT_PAYMENT_CATEGORY: VAT paid to the tax office (EXPENSE).
+ * The balance sheet's «مالیات بر ارزش افزوده پرداختنی» is the first less the
+ * other two (vatPayable in src/lib/money-totals.ts).
+ */
+export const SALES_VAT_CATEGORY = 'مالیات بر ارزش افزوده فروش';
+export const INPUT_VAT_CATEGORY = 'مالیات بر ارزش افزوده خرید';
+export const VAT_PAYMENT_CATEGORY = 'پرداخت مالیات بر ارزش افزوده';
+
 export const NON_OPERATING_CATEGORIES: readonly string[] = [
   'Shareholder Deposit',
   'Shareholder Withdrawal',
@@ -56,6 +72,9 @@ export const NON_OPERATING_CATEGORIES: readonly string[] = [
   PARTNER_LOAN_CATEGORY,
   PARTNER_LOAN_REPAYMENT_CATEGORY,
   PARTNER_WITHDRAWAL_CATEGORY,
+  SALES_VAT_CATEGORY,
+  INPUT_VAT_CATEGORY,
+  VAT_PAYMENT_CATEGORY,
 ];
 
 /**
@@ -105,6 +124,17 @@ export const CONSIGNMENT_COMMISSION_CATEGORY = 'CONSIGNMENT_COMMISSION';
 export function isPartnerCommission(row: ProfitRow): boolean {
   return row.category === CONSIGNMENT_COMMISSION_CATEGORY;
 }
+
+/**
+ * Snapp Pay's commission on a sale paid with it (src/lib/snapppay.ts): a real
+ * expense, as the sale's revenue is booked in full. A refund's share comes
+ * back as an INCOME row of the same category.
+ */
+export const SNAPPPAY_COMMISSION_CATEGORY = 'کمیسیون اسنپ‌پی';
+/** What a Snapp Pay deposit came in short of (EXPENSE) or over (INCOME) the sales it paid. */
+export const SNAPPPAY_SETTLEMENT_DIFF_CATEGORY = 'مغایرت تسویه اسنپ‌پی';
+/** Expenses whose INCOME rows lower them (profitEntry). */
+const SNAPPPAY_EXPENSE_CATEGORIES = [SNAPPPAY_COMMISSION_CATEGORY, SNAPPPAY_SETTLEMENT_DIFF_CATEGORY];
 
 /** Cost of goods sold, at product cost: consignment sales and POS sales book it. */
 export const COGS_CATEGORY = 'COGS';
@@ -177,5 +207,10 @@ export function profitEntry(row: ProfitRow): { line: 'revenue' | 'cogs' | 'expen
     return interest > 0 ? { line: 'revenue', category: LOAN_INTEREST_CATEGORY, amount: interest } : null;
   }
   const line = profitLine(row);
+  // Snapp Pay's commission given back on a refund, or a deposit over what was
+  // expected, lowers that expense rather than counting as sales revenue.
+  if (line === 'revenue' && SNAPPPAY_EXPENSE_CATEGORIES.includes(row.category ?? '')) {
+    return { line: 'expense', category: row.category as string, amount: -profitAmount(row) };
+  }
   return line && { line, category: row.category || 'سایر', amount: profitAmount(row) };
 }

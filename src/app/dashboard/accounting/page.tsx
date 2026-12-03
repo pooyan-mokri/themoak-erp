@@ -17,6 +17,7 @@ import { profitEntry } from '@/lib/profit-rows';
 import { jalaliYearMonth, tehranDay } from '@/lib/tehran-day';
 import { periodAt } from '@/components/reports/pnl-periods';
 import { JOURNAL_MAX_ROWS } from '@/lib/journal-export';
+import { NON_CASH_ACCOUNT_TYPES } from '@/lib/snapppay';
 
 const fa = (n: number) => new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 0 }).format(n);
 /** The day as the journal's address carries it (?from=YYYY-MM-DD): a Tehran day (src/lib/tehran-day.ts). */
@@ -53,7 +54,7 @@ export default async function AccountingPage() {
   // holds money, a foreign balance at its currency's latest rate. A currency with no rate is named, not added.
   // (getLatestExchangeRates is newest first, so the first row of a currency is its latest rate.)
   const position = cashPosition(
-    accounts.filter((a: any) => a.type !== 'EXPENSE'),
+    accounts.filter((a: any) => !NON_CASH_ACCOUNT_TYPES.includes(a.type)),
     rates.map((rate: any) => ({ currency: rate.currency, rateToToman: rate.rateToToman, date: new Date(rate.date) })),
   );
   const cash = position.total;

@@ -69,6 +69,7 @@ model Account {
   purchaseOrderPayments  PurchaseOrderPayment[]
   invoiceOrders          Order[]                 @relation("OrderInvoiceAccount")
   bankChecks             BankCheck[]
+  snappPaySettlements    SnappPaySettlement[]
 }
 
 /// A bank-statement figure checked against the ERP: the bank balance at checkedAt, and what the ERP showed then.
@@ -483,6 +484,69 @@ model Order {
   moneyRows            Transaction[]           @relation("OrderMoney")
   consignmentChannel   ConsignmentChannel?     @relation(fields: [consignmentChannelId], references: [id])
   customerCredits      CustomerCredit[]
+  snappPay             SnappPaySale?
+}
+
+/// The part of a store sale the customer paid with Snapp Pay installments (src/lib/snapppay.ts).
+/// The customer owes Snapp Pay, not us; Snapp Pay owes us the net and pays it in one monthly deposit.
+/// The rates are the settings when the sale was booked, so a later change leaves the sale as it was.
+model SnappPaySale {
+  id                  String              @id @default(cuid())
+  orderId             String              @unique
+  /// The tracking code Snapp Pay shows for the purchase.
+  trackingCode        String?
+  /// The share of the order's price paid with Snapp Pay, before VAT (Toman); returns lower it.
+  baseAmount          Decimal
+  vatRate             Decimal
+  /// VAT on baseAmount, charged to the customer on top and owed to the tax office.
+  vatAmount           Decimal
+  commissionRate      Decimal
+  /// Snapp Pay's commission on what it charged the customer (base + VAT).
+  commissionAmount    Decimal
+  commissionVatRate   Decimal
+  /// VAT Snapp Pay charges on its commission: an input VAT credit.
+  commissionVatAmount Decimal
+  installments        Int                 @default(4)
+  /// Day Snapp Pay is expected to deposit this sale's net.
+  expectedPayoutDate  DateTime
+  /// The deposit that paid it; null while Snapp Pay still owes it.
+  settlementId        String?
+  /// The net the deposits so far counted for it; a refund booked after one is settled in the next.
+  settledNet          Decimal?
+  createdAt           DateTime            @default(now())
+  updatedAt           DateTime            @updatedAt
+  order               Order               @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  settlement          SnappPaySettlement? @relation(fields: [settlementId], references: [id])
+
+  @@index([settlementId])
+  @@index([expectedPayoutDate])
+}
+
+/// One deposit from Snapp Pay into our bank: the sales it paid, and what it was expected to be.
+model SnappPaySettlement {
+  id               String         @id @default(cuid())
+  /// The bank account the deposit landed on.
+  accountId        String
+  date             DateTime
+  /// The net of the sales it paid, plus refunds on sales paid in earlier deposits.
+  expectedAmount   Decimal
+  receivedAmount   Decimal
+  /// Refunds and cancellations of sales earlier deposits paid, settled in this one (negative when they lowered it).
+  adjustmentAmount Decimal        @default(0)
+  /// The two legs of the transfer from the Snapp Pay account to the bank.
+  transferGroupId  String         @unique
+  /// The row that booked a deposit short of (or over) what was expected; null when it matched.
+  differenceTransactionId String?
+  /// Sales paid in earlier deposits whose refunds this one settled: [{ saleId, from, to }], to undo it.
+  adjustments      Json?
+  receiptUrl       String?
+  note             String?
+  createdById      String?
+  createdAt        DateTime       @default(now())
+  account          Account        @relation(fields: [accountId], references: [id])
+  sales            SnappPaySale[]
+
+  @@index([date])
 }
 
 model OrderItem {

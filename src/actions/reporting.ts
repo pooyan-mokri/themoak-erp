@@ -84,10 +84,12 @@ export async function getBalanceSheet() {
         rentDeposits: sheet.assets.rentDeposits,
         partnerLoans: sheet.assets.partnerLoans,
         supplierCredits: sheet.assets.supplierCredits,
+        snappPayReceivable: sheet.assets.snappPayReceivable,
         total: sheet.assets.total,
       },
       liabilities: {
         accountsPayable: sheet.liabilities.accountsPayable,
+        vatPayable: sheet.liabilities.vatPayable,
         total: sheet.liabilities.total,
       },
       equity: {
@@ -97,8 +99,8 @@ export async function getBalanceSheet() {
   } catch (error) {
     console.error('Error calculating Balance Sheet:', error);
     return {
-      assets: { cashAndBank: 0, inventory: 0, consignmentInventory: 0, accountsReceivable: 0, prepaidPurchases: 0, rentDeposits: 0, partnerLoans: 0, supplierCredits: 0, total: 0 },
-      liabilities: { accountsPayable: 0, total: 0 },
+      assets: { cashAndBank: 0, inventory: 0, consignmentInventory: 0, accountsReceivable: 0, prepaidPurchases: 0, rentDeposits: 0, partnerLoans: 0, supplierCredits: 0, snappPayReceivable: 0, total: 0 },
+      liabilities: { accountsPayable: 0, vatPayable: 0, total: 0 },
       equity: { total: 0 }
     };
   }

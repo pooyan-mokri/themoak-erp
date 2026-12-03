@@ -37,6 +37,16 @@ import { isConsignmentOrder } from '@/lib/consignment-amounts';
 import { assertNoOpenAudit } from '@/lib/audit-stock-lock';
 import { bookSaleCogs } from '@/lib/cogs';
 import { readEntryDate } from '@/lib/entry-date';
+import { readSystemSetting } from '@/lib/system-settings';
+import {
+  SNAPPPAY_ACCOUNT_TYPE,
+  SNAPPPAY_SETTINGS_KEY,
+  bookSnappPaySale,
+  SNAPPPAY_FEE_CATEGORIES,
+  isSnappPayFeeRow,
+  readSnappPaySettings,
+  snappPayView,
+} from '@/lib/snapppay';
 
 // const prisma = new PrismaClient();
 
@@ -63,6 +73,10 @@ interface OrderData {
   requestId?: string; // One checkout submission (src/lib/request-id.ts)
   receiptUrl?: string; // The payment's receipt (src/lib/receipt-ref.ts)
   creditUsed?: number; // Paid from the customer's credit (CustomerCredit), on top of paidAmount in cash
+  /** Paid with Snapp Pay installments, before VAT, on top of paidAmount and creditUsed (src/lib/snapppay.ts). */
+  snappPayAmount?: number;
+  /** The tracking code Snapp Pay shows for the purchase. */
+  snappPayTrackingCode?: string;
 }
 
 export async function createOrder(data: OrderData) {
@@ -97,8 +111,18 @@ export async function createOrder(data: OrderData) {
 
   // Calculate final amounts. Credit spent is paid without cash: no money row for it.
   const creditUsed = data.creditUsed ?? 0;
-  const finalPaidAmount = paidAmount !== undefined ? paidAmount : (totalAmount - discount - creditUsed);
-  const debtAmount = (totalAmount - discount) - finalPaidAmount - creditUsed;
+  // Paid with Snapp Pay: Snapp Pay owes it, the customer owes nothing more (src/lib/snapppay.ts).
+  const snappPay = Math.round(Number(data.snappPayAmount ?? 0));
+  const trackingCode = (data.snappPayTrackingCode ?? '').trim().slice(0, 64) || null;
+  const finalPaidAmount = paidAmount !== undefined ? paidAmount : (totalAmount - discount - creditUsed - snappPay);
+  const debtAmount = (totalAmount - discount) - finalPaidAmount - creditUsed - snappPay;
+  if (!(snappPay >= 0)) {
+    return { success: false, message: 'مبلغ پرداخت با اسنپ‌پی نمی‌تواند منفی باشد.' };
+  }
+  const snappSettings = snappPay > 0 ? readSnappPaySettings(await readSystemSetting(SNAPPPAY_SETTINGS_KEY)) : null;
+  if (snappSettings && !snappSettings.enabled) {
+    return { success: false, message: 'پرداخت با اسنپ‌پی در تنظیمات فعال نیست.' };
+  }
 
   // A negative payment would leave the order owing more than its price, and
   // «ثبت پرداخت» would then book the excess as received.
@@ -113,7 +137,7 @@ export async function createOrder(data: OrderData) {
   }
 
   // Money beyond the price would be booked as received and the order marked PAID.
-  if (finalPaidAmount + creditUsed > totalAmount - discount) {
+  if (finalPaidAmount + creditUsed + snappPay > totalAmount - discount) {
     return { success: false, message: 'مبلغ پرداختی نمی‌تواند بیشتر از مبلغ قابل پرداخت (پس از تخفیف) باشد.' };
   }
   const userId = creditUsed > 0 ? ((await auth())?.user?.id ?? null) : null;
@@ -159,7 +183,7 @@ export async function createOrder(data: OrderData) {
 
       // 1a. Credit spent: at most the customer's balance.
       if (creditUsed > 0) {
-        await checkCreditUse(tx, customerId, creditUsed, totalAmount - discount - finalPaidAmount);
+        await checkCreditUse(tx, customerId, creditUsed, totalAmount - discount - finalPaidAmount - snappPay);
       }
 
       // 2. Create Transaction (Income) ONLY if there is a payment
@@ -245,8 +269,8 @@ export async function createOrder(data: OrderData) {
           customerId: customerId || undefined,
           totalAmount,
           discount,
-          paidAmount: finalPaidAmount + creditUsed,
-          paymentStatus: debtAmount > 0 ? (finalPaidAmount + creditUsed > 0 ? 'PARTIAL' : 'UNPAID') : 'PAID',
+          paidAmount: finalPaidAmount + creditUsed + snappPay,
+          paymentStatus: debtAmount > 0.5 ? (finalPaidAmount + creditUsed + snappPay > 0 ? 'PARTIAL' : 'UNPAID') : 'PAID',
           status: 'COMPLETED',
           transactionId: transactionId,
           createdAt: orderDate,
@@ -266,6 +290,21 @@ export async function createOrder(data: OrderData) {
       // The checkout money belongs to this order (cancelOrder reverses by it).
       if (transactionId) {
         await tx.transaction.update({ where: { id: transactionId }, data: { orderId: order.id } });
+      }
+
+      // The share paid with Snapp Pay: owed by Snapp Pay, with its VAT and commission (src/lib/snapppay.ts).
+      if (snappSettings && snappPay > 0) {
+        const snappRowId = await bookSnappPaySale(tx, {
+          order,
+          base: snappPay,
+          trackingCode,
+          settings: snappSettings,
+          date: orderDate,
+          customerName: customer?.name,
+        });
+        if (!transactionId) {
+          await tx.order.update({ where: { id: order.id }, data: { transactionId: snappRowId } });
+        }
       }
 
       // The credit spent on it, as a negative row of the customer's credit account.
@@ -462,6 +501,7 @@ export async function getOrder(id: string) {
         invoice: true,
         commissions: true,
         siteRefunds: { select: { refundId: true, amount: true, at: true }, orderBy: { at: 'asc' } },
+        snappPay: { include: { settlement: { select: { id: true, date: true } } } },
       },
     });
     if (!order) return undefined;
@@ -470,6 +510,8 @@ export async function getOrder(id: string) {
       where: {
         type: 'INCOME',
         OR: [{ orderId: order.id }, ...(order.transactionId ? [{ id: order.transactionId }] : [])],
+        // A Snapp Pay sale's VAT and refunded commission are not money the customer paid.
+        AND: [{ OR: [{ category: null }, { category: { notIn: [...SNAPPPAY_FEE_CATEGORIES] } }] }],
       },
       select: { id: true, date: true, amountInToman: true, receiptUrl: true, account: { select: { name: true } } },
       orderBy: { date: 'asc' },
@@ -483,6 +525,7 @@ export async function getOrder(id: string) {
         receiptUrl: row.receiptUrl ?? undefined,
         accountName: row.account?.name ?? undefined,
       })),
+      snappPay: order.snappPay ? snappPayView(order.snappPay) : undefined,
       customerId: order.customerId ?? undefined,
       transactionId: order.transactionId ?? undefined,
       wooId: order.wooId ?? undefined,
@@ -635,7 +678,8 @@ function cancelBlocker(
 ): string | null {
   const moving = rows.filter(movesBalance);
   // Credit the customer spent on the order counts as paid, with no money row.
-  const linked = moving.reduce((sum, row) => {
+  // A Snapp Pay sale's VAT and commission rows are not payments (src/lib/snapppay.ts).
+  const linked = moving.filter((row) => !isSnappPayFeeRow(row)).reduce((sum, row) => {
     const toman = Number(row.amountInToman ?? row.amount);
     return sum + (row.type === 'INCOME' ? toman : row.type === 'EXPENSE' ? -toman : 0);
   }, creditSpent);
@@ -643,7 +687,8 @@ function cancelBlocker(
   if (Math.abs(linked - paid) > 0.5) {
     return `پرداخت‌های وصل به این سفارش (${fmt(linked)} تومان) با مبلغ پرداخت‌شدهٔ سفارش (${fmt(paid)} تومان) نمی‌خواند؛ بخشی از پول سفارش به آن وصل نیست. لغو انجام نشد تا پولی در حساب‌ها جا نماند. با مدیر سیستم تماس بگیرید.`;
   }
-  if (!isAdmin && moving.some((row) => row.id !== order.transactionId)) {
+  // Rows on the Snapp Pay account are the checkout's own (or a refund through Snapp Pay).
+  if (!isAdmin && moving.some((row) => row.id !== order.transactionId && row.account?.type !== SNAPPPAY_ACCOUNT_TYPE)) {
     return 'دسترسی غیرمجاز — این سفارش پرداخت یا تسویهٔ ثبت‌شده بعد از فروش دارد و فقط مدیر سیستم می‌تواند آن را لغو کند.';
   }
   return null;

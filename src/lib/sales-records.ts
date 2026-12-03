@@ -4,6 +4,7 @@ import { inAccountCurrency } from '@/lib/balance-reconciliation';
 import { WEBSITE_ORDER_LOCKED } from '@/lib/site-sale-data';
 import { orderNet } from '@/lib/order-balance';
 import { creditUsable } from '@/lib/return-math';
+import { snappPayVatOn } from '@/lib/snapppay';
 
 /**
  * Helpers for the sales actions that must not be server actions themselves:
@@ -221,10 +222,11 @@ export async function syncInvoiceWithOrder(orderId: string, client: any = prisma
 
   const subtotal = Number(order.totalAmount);
   const discount = Number(order.discount);
-  const tax = Number(invoice.tax);
+  // VAT on a Snapp Pay share, as it is now after returns, paid with it (src/lib/snapppay.ts).
+  const tax = await snappPayVatOn(client, orderId);
   // Never negative (src/lib/order-balance.ts).
   const total = orderNet(order) + tax;
-  const paidAmount = Number(order.paidAmount);
+  const paidAmount = Number(order.paidAmount) + tax;
 
   let status: string = 'PAID';
   if (paidAmount < total) {
@@ -236,7 +238,7 @@ export async function syncInvoiceWithOrder(orderId: string, client: any = prisma
 
   await client.invoice.update({
     where: { id: invoice.id },
-    data: { subtotal, discount, total, paidAmount, status },
+    data: { subtotal, discount, tax, total, paidAmount, status },
   });
 }
 

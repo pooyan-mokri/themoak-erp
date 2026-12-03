@@ -10,6 +10,7 @@ import { SALE_LINE_INCLUDE, netLineSale } from '@/lib/product-sales';
 import { STOCK_TYPES, stockLevel } from '@/lib/stock-levels';
 
 import { prisma } from '@/lib/prisma';
+import { NON_CASH_ACCOUNT_TYPES } from '@/lib/snapppay';
 
 // const prisma = new PrismaClient();
 
@@ -23,7 +24,8 @@ export async function getDashboardFinancials() {
     // crypto wallet), foreign ones at the latest rate (src/lib/money-totals.ts).
     // EXPENSE-type accounts are P&L buckets, not money.
     const accounts = await prisma.account.findMany({
-      where: { type: { not: 'EXPENSE' } },
+      // Nor is what Snapp Pay owes (src/lib/snapppay.ts): a receivable, not money.
+      where: { type: { notIn: NON_CASH_ACCOUNT_TYPES } },
     });
 
     const rates = await latestRates(prisma);

@@ -142,6 +142,28 @@ export function InvoiceDocument({
 
         <InvoiceTable bill={data.bill} />
 
+        {/* Paid with Snapp Pay installments: the customer pays Snapp Pay, not us. */}
+        {data.snappPay && (
+          <div className="mb-6 p-4 border rounded-lg bg-secondary print:bg-secondary">
+            <h4 className="font-bold text-sm text-foreground mb-2">
+              پرداخت اقساطی اسنپ‌پی — {data.snappPay.installments.toLocaleString('fa-IR')} قسط
+            </h4>
+            <div className="grid grid-cols-2 gap-2 text-sm">
+              <p>
+                <span className="text-gray-500 ml-2">مبلغ پرداختی با اسنپ‌پی (با مالیات):</span>
+                {toman(data.snappPay.chargedAmount)} تومان
+              </p>
+              {data.snappPay.trackingCode && (
+                <p>
+                  <span className="text-gray-500 ml-2">کد پیگیری:</span>
+                  <span className="font-mono" dir="ltr">{data.snappPay.trackingCode}</span>
+                </p>
+              )}
+            </div>
+            <p className="text-xs text-gray-500 mt-2">اقساط این مبلغ مستقیماً به اسنپ‌پی پرداخت می‌شود.</p>
+          </div>
+        )}
+
         {/* Bank account info for credit sales */}
         {account && (account.cardNumber || account.sheba) && (
           <div className="mb-6 p-4 border rounded-lg bg-secondary print:bg-secondary">

@@ -10,6 +10,7 @@ import { customerBalance, orderNet } from '@/lib/order-balance';
 import { cashPosition, latestRates } from '@/lib/money-totals';
 import { profitEntry } from '@/lib/profit-rows';
 import { holdsStock, stockLevel } from '@/lib/stock-levels';
+import { NON_CASH_ACCOUNT_TYPES } from '@/lib/snapppay';
 
 export interface AgentTool {
   name: string;
@@ -229,7 +230,7 @@ const tools: AgentTool[] = [
       // Every account that holds money, and their total in toman at the latest rates: «موجودی کل» (src/lib/money-totals.ts).
       const accounts = await prisma.account.findMany({
         where: {
-          type: { not: 'EXPENSE' },
+          type: { notIn: NON_CASH_ACCOUNT_TYPES },
         },
       });
       const cash = cashPosition(accounts, await latestRates(prisma));

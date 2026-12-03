@@ -12,10 +12,12 @@ interface BalanceSheetCardProps {
       rentDeposits?: number;
       partnerLoans?: number;
       supplierCredits?: number;
+      snappPayReceivable?: number;
       total: number;
     };
     liabilities: {
       accountsPayable?: number;
+      vatPayable?: number;
       total: number;
     };
     equity: {
@@ -71,6 +73,12 @@ export function BalanceSheetCard({ data }: BalanceSheetCardProps) {
                   <span>{data.assets.supplierCredits.toLocaleString('fa-IR')}</span>
                 </div>
               ) : null}
+              {data.assets.snappPayReceivable ? (
+                <div className="flex justify-between border-b pb-1">
+                  <span>طلب از اسنپ‌پی:</span>
+                  <span>{data.assets.snappPayReceivable.toLocaleString('fa-IR')}</span>
+                </div>
+              ) : null}
               <div className="flex justify-between font-bold pt-1">
                 <span>جمع دارایی‌ها:</span>
                 <span>{data.assets.total.toLocaleString('fa-IR')}</span>
@@ -85,6 +93,12 @@ export function BalanceSheetCard({ data }: BalanceSheetCardProps) {
                 <span>بدهی به تأمین‌کنندگان:</span>
                 <span>{(data.liabilities.accountsPayable ?? 0).toLocaleString('fa-IR')}</span>
               </div>
+              {data.liabilities.vatPayable ? (
+                <div className="flex justify-between border-b pb-1">
+                  <span>مالیات بر ارزش افزوده پرداختنی:</span>
+                  <span>{data.liabilities.vatPayable.toLocaleString('fa-IR')}</span>
+                </div>
+              ) : null}
               <div className="flex justify-between border-b pb-1">
                 <span>جمع بدهی‌ها:</span>
                 <span>{data.liabilities.total.toLocaleString('fa-IR')}</span>

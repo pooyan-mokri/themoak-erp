@@ -17,4 +17,5 @@ export const ACCOUNT_TYPE_LABELS: Record<string, string> = {
   PERSON: 'شخص',
   CRYPTO: 'کیف پول دیجیتال',
   EXPENSE: 'حساب هزینه',
+  SNAPPPAY: 'طلب از اسنپ‌پی',
 };
