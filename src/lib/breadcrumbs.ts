@@ -91,6 +91,8 @@ export function getBreadcrumbs(pathname: string): BreadcrumbItem[] {
     'statement': 'کارت حساب',
     'transactions': 'دفتر روزنامه',
     'site-review': 'پرداخت‌های سایت برای بررسی',
+    'snapppay': 'اسنپ‌پی',
+    'moadian': 'سامانهٔ مودیان',
   };
   
   // Build breadcrumb items
