@@ -66,7 +66,7 @@ export default async function CurrencyExchangePage() {
       )}
 
       <div className={canManage ? 'grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_420px]' : undefined}>
-        <CurrencyExchangeHistory history={history} isAdmin={isAdmin} accounts={accountsWithNumbers} />
+        <CurrencyExchangeHistory history={history} isAdmin={isAdmin} canManage={canManage} accounts={accountsWithNumbers} />
 
         {canManage && (
           <div className="space-y-4">

@@ -77,9 +77,11 @@ export async function removeReceipt(transactionId: string): Promise<ActionResult
   if (count === 0) {
     return { success: false, message: 'رسید این تراکنش هم‌زمان تغییر کرد؛ صفحه را تازه کنید.' };
   }
-  // The row no longer points at it, so the file goes too. A file that cannot
-  // be reached stays on the server; the row is already clean.
-  if (isReceiptRef(row.receiptUrl)) {
+  // The row no longer points at it, so the file goes too, unless another row
+  // still does (the other leg of a transfer or a currency exchange). A file
+  // that cannot be reached stays on the server; the row is already clean.
+  const shared = await prisma.transaction.findFirst({ where: { receiptUrl: row.receiptUrl }, select: { id: true } });
+  if (isReceiptRef(row.receiptUrl) && !shared) {
     try {
       await deleteReceiptFile(row.receiptUrl);
     } catch (error) {

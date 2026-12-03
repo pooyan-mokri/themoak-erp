@@ -11,6 +11,14 @@ import { attachReceipt, removeReceipt } from '@/actions/receipts';
 import { recordDeposit, recordExpense, recordInternalTransfer, recordWithdrawal } from '@/actions/accounting';
 import { createOrder, getOrder, recordOrderPayment } from '@/actions/sales';
 import { paySettlement } from '@/actions/consignment';
+import {
+  attachExchangeReceipt,
+  exchangeCurrency,
+  getCurrencyExchangeHistory,
+  removeExchangeReceipt,
+  updateCurrencyExchange,
+} from '@/actions/currency-exchange';
+import { readReceipt } from '@/lib/receipt-storage';
 import { GET } from '@/app/api/receipts/route';
 import { INVALID_RECEIPT_MESSAGE, mayViewReceipt } from '@/lib/receipt-ref';
 
@@ -283,4 +291,108 @@ test('only an admin takes a receipt off a row, and the file goes with it', async
   assert.equal((await view(file)).status, 404, 'the file is gone too');
   assert.match((await removeReceipt(row!.id)).message ?? '', /رسیدی ندارد/);
   assert.equal(await prisma.activityLog.count({ where: { action: 'REMOVE_RECEIPT' } }), 1);
+});
+
+// ---------------------------------------------------------------- currency exchange
+
+/** Buys 100 USD for 10,000,000 Toman as an accountant, with this receipt. */
+async function buyUsd(receiptUrl = '') {
+  await prisma.account.createMany({
+    data: [
+      { id: 'toman', name: 'بانک تومان', type: 'BANK', currency: 'TOMAN', balance: 100_000_000 },
+      { id: 'usd', name: 'صندوق دلار', type: 'CASH', currency: 'USD', balance: 0 },
+    ],
+    skipDuplicates: true,
+  });
+  setTestRole('ACCOUNTANT');
+  return exchangeCurrency(
+    undefined,
+    form({
+      sourceAccountId: 'toman',
+      targetAccountId: 'usd',
+      sourceAmount: '10000000',
+      targetAmount: '100',
+      sourceCurrency: 'TOMAN',
+      targetCurrency: 'USD',
+      exchangeRate: '100000',
+      date: '2026-09-20',
+      description: '',
+      receiptUrl,
+    }),
+  );
+}
+
+const exchangeLegs = () => prisma.transaction.findMany({ where: { category: 'Currency Exchange' }, orderBy: { type: 'asc' } });
+
+test('a currency purchase keeps the receipt given with it on both legs, and an edit keeps it', async () => {
+  const ref = await upload(PDF, 'application/pdf');
+  const result = await buyUsd(ref);
+  assert.equal(result.success, true, result.message);
+  assert.deepEqual((await exchangeLegs()).map((leg: any) => leg.receiptUrl), [ref, ref]);
+
+  const [row] = await getCurrencyExchangeHistory();
+  assert.equal(row.receiptUrl, ref);
+  assert.equal((await view(ref)).status, 200);
+
+  setTestRole('ADMIN');
+  const edited = await updateCurrencyExchange({
+    id: row.id,
+    sourceAccountId: 'toman',
+    targetAccountId: 'usd',
+    sourceAmount: 11_000_000,
+    targetAmount: 100,
+    sourceCurrency: 'TOMAN' as any,
+    targetCurrency: 'USD' as any,
+    exchangeRate: 110_000,
+    date: '2026-09-20',
+  });
+  assert.equal(edited.success, true, edited.message);
+  assert.deepEqual((await exchangeLegs()).map((leg: any) => leg.receiptUrl), [ref, ref]);
+});
+
+test('a currency purchase with something that is not an uploaded receipt is refused, booking nothing', async () => {
+  const result = await buyUsd('https://example.com/x.png');
+  assert.equal(result.success, false);
+  assert.equal(result.message, INVALID_RECEIPT_MESSAGE);
+  assert.equal((await exchangeLegs()).length, 0);
+  assert.equal(Number((await prisma.account.findUniqueOrThrow({ where: { id: 'toman' } })).balance), 100_000_000);
+});
+
+test('a receipt is attached to a recorded exchange afterwards; only the admin replaces or removes it', async () => {
+  assert.equal((await buyUsd()).success, true);
+  const [row] = await getCurrencyExchangeHistory();
+  assert.equal(row.receiptUrl, null);
+
+  setTestRole('SALES');
+  assert.equal((await attachExchangeReceipt(row.id, await upload(PNG))).success, false);
+
+  setTestRole('ACCOUNTANT');
+  const first = await upload(PNG);
+  const attached = await attachExchangeReceipt(row.id, first);
+  assert.equal(attached.success, true, attached.message);
+  assert.deepEqual((await exchangeLegs()).map((leg: any) => leg.receiptUrl), [first, first]);
+
+  const second = await upload(PDF, 'application/pdf');
+  assert.match((await attachExchangeReceipt(row.id, second)).message, /فقط مدیر سیستم/);
+  assert.match((await removeExchangeReceipt(row.id)).message, /فقط مدیر سیستم/);
+
+  setTestRole('ADMIN');
+  assert.equal((await attachExchangeReceipt(row.id, second)).success, true);
+  assert.deepEqual((await exchangeLegs()).map((leg: any) => leg.receiptUrl), [second, second]);
+
+  assert.equal((await removeExchangeReceipt(row.id)).success, true);
+  assert.deepEqual((await exchangeLegs()).map((leg: any) => leg.receiptUrl), [null, null]);
+  assert.equal(await readReceipt(second), null);
+  assert.match((await removeExchangeReceipt(row.id)).message, /رسیدی ندارد/);
+});
+
+test('removing the receipt from one leg of an exchange keeps the file the other leg still shows', async () => {
+  const ref = await upload(PNG);
+  assert.equal((await buyUsd(ref)).success, true);
+  const [leg, other] = await exchangeLegs();
+  setTestRole('ADMIN');
+  assert.equal((await removeReceipt(leg.id)).success, true);
+  assert.equal((await prisma.transaction.findUniqueOrThrow({ where: { id: other.id } })).receiptUrl, ref);
+  assert.notEqual(await readReceipt(ref), null);
+  assert.equal((await view(ref)).status, 200);
 });
