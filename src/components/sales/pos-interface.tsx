@@ -21,6 +21,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { JalaliDatePicker } from '@/components/ui/jalali-date-picker';
 import { PageHeader } from '@/components/layout/page-header';
 import { accountLabel } from '@/lib/account-label';
+import { cn } from '@/lib/utils';
 import { useRequestId } from '@/components/ui/request-id';
 import { ReceiptUpload } from '@/components/accounting/receipt-upload';
 
@@ -556,11 +557,21 @@ export function POSInterface({
               )}
             </div>
 
-            <div className="flex items-center gap-2 rounded-md border p-3">
-              <Checkbox id="creditSale" checked={isCreditSale} onCheckedChange={handleCreditSaleChange} />
-              <label htmlFor="creditSale" className="cursor-pointer text-[13.5px] font-medium leading-none">
+            {/* A credit sale and Snapp Pay exclude each other: Snapp Pay pays now, a credit sale pays nothing now. */}
+            <div className={cn('flex items-center gap-2 rounded-md border p-3', useSnappPay && 'opacity-60')}>
+              <Checkbox
+                id="creditSale"
+                checked={isCreditSale}
+                disabled={useSnappPay}
+                onCheckedChange={(checked) => handleCreditSaleChange(checked === true)}
+              />
+              <label
+                htmlFor="creditSale"
+                className={cn('text-[13.5px] font-medium leading-none', useSnappPay ? 'cursor-not-allowed' : 'cursor-pointer')}
+              >
                 فروش نسیه (بدهکار کردن مشتری)
               </label>
+              {useSnappPay && <span className="ms-auto text-[11.5px] text-muted-foreground">با اسنپ‌پی ممکن نیست</span>}
             </div>
 
             {isCreditSale && (
