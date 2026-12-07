@@ -99,7 +99,7 @@ test('an employee with no history is deleted; one with a loan, a payslip or mone
   for (const id of [withPayslip, withExpense]) {
     const refused = await deleteEmployee(id);
     assert.equal(refused.success, false);
-    assert.match(refused.message!, /فیش حقوقی یا تراکنش/);
+    assert.match(refused.message!, /فیش حقوقی، مساعده یا تراکنش/);
   }
   assert.equal(await prisma.employee.count(), 3);
   assert.equal(await prisma.payroll.count(), 1, 'the payslip and its payment are kept');
