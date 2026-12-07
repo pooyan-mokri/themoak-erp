@@ -13,6 +13,13 @@ import { generateTaxId, invoiceSerialHex } from './taxid';
  * When the order was paid partly another way, each line is split by that
  * share: one part with VAT at the Snapp Pay rate, the rest at 0%, so the
  * invoice's totals are the order's.
+ *
+ * Snapp Pay's deductions passed on to the customer (the fee) are part of what
+ * the Snapp Pay customer paid for the goods: they are spread over the Snapp Pay
+ * parts, by their amount, as a higher unit price, and VAT is on them too. A
+ * unit price is whole Rials, so a part's price is rounded up and the few
+ * Rials over go to its discount: the part comes to its share plus its fee
+ * exactly.
  */
 
 export type MoadianLineSource = {
@@ -35,6 +42,8 @@ export type MoadianOrderSource = {
   snappBase: number;
   /** VAT rate on the Snapp Pay share, percent. */
   vatRate: number;
+  /** Snapp Pay's deductions the customer paid on top of the share, before VAT, Toman. */
+  snappFee?: number;
 };
 
 export type MoadianInvoiceOptions = {
@@ -149,16 +158,14 @@ export function buildMoadianBody(source: MoadianOrderSource, options: Pick<Moadi
   const snappShare = allocate(snapp, adis);
   const mu = options.measureUnit ? asciiDigits(options.measureUnit) : undefined;
 
-  const body: MoadianBodyItem[] = [];
-  const push = (p: (typeof priced)[number], am: number, prdis: number, lineDis: number, vra: number) => {
-    const lineAdis = prdis - lineDis;
-    const vam = Math.round((lineAdis * vra) / 100);
-    body.push({ sstid: p.sstid, sstt: p.line.name, mu, am, fee: p.fee, prdis, dis: lineDis, adis: lineAdis, vra, vam, tsstam: lineAdis + vam });
-  };
+  type Part = { p: (typeof priced)[number]; am: number; fee: number; prdis: number; dis: number; vra: number; share: number };
+  const parts: Part[] = [];
+  const push = (p: (typeof priced)[number], am: number, prdis: number, lineDis: number, vra: number, share: number) =>
+    parts.push({ p, am, fee: p.fee, prdis, dis: lineDis, vra, share });
   priced.forEach((p, i) => {
     const share = snappShare[i];
     if (share >= adis[i]) {
-      push(p, p.line.quantity, p.prdis, dis[i], source.vatRate);
+      push(p, p.line.quantity, p.prdis, dis[i], source.vatRate, share);
       return;
     }
     // Split by the Snapp Pay share of this line.
@@ -169,12 +176,30 @@ export function buildMoadianBody(source: MoadianOrderSource, options: Pick<Moadi
       disS = prdisS - share;
     }
     const amS = round8((p.line.quantity * prdisS) / p.prdis);
-    if (share > 0) push(p, amS, prdisS, disS, source.vatRate);
-    if (p.prdis - prdisS > 0) push(p, round8(p.line.quantity - amS), p.prdis - prdisS, dis[i] - disS, 0);
+    if (share > 0) push(p, amS, prdisS, disS, source.vatRate, share);
+    if (p.prdis - prdisS > 0) push(p, round8(p.line.quantity - amS), p.prdis - prdisS, dis[i] - disS, 0, 0);
   });
 
-  const tvam = body.reduce((sum, item) => sum + item.vam, 0);
-  return { body, tprdis, tdis: discount, tadis, tvam, tbill: tadis + tvam, snapp };
+  // The fee passed on, over the Snapp Pay parts by their share, as a higher unit price.
+  const snappParts = parts.filter((part) => part.share > 0);
+  const fees = allocate(Math.max(0, rial(source.snappFee ?? 0)), snappParts.map((part) => part.share));
+  snappParts.forEach((part, k) => {
+    if (!(fees[k] > 0) || !(part.am > 0)) return;
+    const target = part.prdis - part.dis + fees[k];
+    part.fee = Math.ceil((part.prdis + fees[k]) / part.am - 1e-9);
+    part.prdis = Math.round(part.am * part.fee);
+    part.dis = part.prdis - target;
+  });
+
+  const body: MoadianBodyItem[] = parts.map(({ p, am, fee, prdis, dis: lineDis, vra }) => {
+    const lineAdis = prdis - lineDis;
+    const vam = Math.round((lineAdis * vra) / 100);
+    return { sstid: p.sstid, sstt: p.line.name, mu, am, fee, prdis, dis: lineDis, adis: lineAdis, vra, vam, tsstam: lineAdis + vam };
+  });
+  const total = (key: 'prdis' | 'dis' | 'adis' | 'vam') => body.reduce((sum, item) => sum + item[key], 0);
+  const tvam = total('vam');
+  const tadisAll = total('adis');
+  return { body, tprdis: total('prdis'), tdis: total('dis'), tadis: tadisAll, tvam, tbill: tadisAll + tvam, snapp };
 }
 
 /** The whole invoice, with its tax id from the serial. */

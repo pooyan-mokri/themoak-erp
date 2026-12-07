@@ -38,7 +38,7 @@ export default async function POSPage({ searchParams: searchParamsPromise }: { s
     hasPermission('stock.view'),
     readSystemSetting(SNAPPPAY_SETTINGS_KEY),
   ]);
-  // Snapp Pay at the till only when on in the settings; the rates the cashier needs, not the commission.
+  // Snapp Pay at the till only when on in the settings, with the rates that work out what it is charged.
   const snapp = readSnappPaySettings(snappRaw);
 
   // Filter accounts to only show Bank and Cash
@@ -63,7 +63,17 @@ export default async function POSPage({ searchParams: searchParamsPromise }: { s
       defaultWarehouseId={defaultWarehouseId}
       stock={stock}
       canSell={canSell}
-      snappPay={snapp.enabled ? { vatRate: snapp.vatRate, installments: snapp.installments } : null}
+      snappPay={
+        snapp.enabled
+          ? {
+              vatRate: snapp.vatRate,
+              commissionRate: snapp.commissionRate,
+              commissionVatRate: snapp.commissionVatRate,
+              customerPaysFee: snapp.customerPaysFee,
+              installments: snapp.installments,
+            }
+          : null
+      }
       initialProductId={typeof searchParams?.product === 'string' ? searchParams.product : undefined}
     />
   );

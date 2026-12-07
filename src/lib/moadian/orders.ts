@@ -59,6 +59,7 @@ export async function loadMoadianSource(client: Client, orderId: string): Promis
     discount: totals.discount,
     snappBase: Number(order.snappPay.baseAmount),
     vatRate: Number(order.snappPay.vatRate),
+    snappFee: Number(order.snappPay.feeAmount ?? 0),
   };
 }
 

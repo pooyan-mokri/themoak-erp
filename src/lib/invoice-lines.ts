@@ -45,6 +45,11 @@ export type InvoiceSource = {
    * on top of the price, and paid with it through Snapp Pay.
    */
   vat?: { amount: number; rate: number };
+  /**
+   * Snapp Pay's deductions the customer paid on top of the price
+   * (src/lib/snapppay.ts), before VAT: the VAT is on the price and this.
+   */
+  snappFee?: number;
 };
 
 export type InvoiceLineKind = 'SOLD' | 'RETURNED' | 'EXCHANGED';
@@ -63,7 +68,19 @@ export type InvoiceLine = {
 };
 
 export type InvoiceMoneyRow = {
-  key: 'goods' | 'freight' | 'siteRefunded' | 'commission' | 'discount' | 'vat' | 'net' | 'paid' | 'remaining' | 'credit' | 'customerCredit';
+  key:
+    | 'goods'
+    | 'freight'
+    | 'siteRefunded'
+    | 'commission'
+    | 'discount'
+    | 'snappFee'
+    | 'vat'
+    | 'net'
+    | 'paid'
+    | 'remaining'
+    | 'credit'
+    | 'customerCredit';
   label: string;
   amount: number;
   /** Shown with a minus: taken off the row above. */
@@ -78,6 +95,8 @@ export type InvoiceBill = {
   siteRefunded: number;
   commission: number;
   discount: number;
+  /** Snapp Pay's deductions paid by the customer on top of the price; in net and paid. */
+  snappFee: number;
   /** VAT on top of the price (a Snapp Pay share); in net and paid. */
   vat: number;
   net: number;
@@ -159,17 +178,20 @@ export function buildInvoice(source: InvoiceSource): InvoiceBill {
   }
   if (commission > 0) rows.push({ key: 'commission', label: 'کمیسیون همکار', amount: commission, deduction: true });
   if (totals.discount > 0) rows.push({ key: 'discount', label: 'تخفیف', amount: totals.discount, deduction: true });
-  // VAT on the Snapp Pay share: on top of the price, and paid with it.
+  // The Snapp Pay share's fee and VAT: on top of the price, and paid with it through Snapp Pay.
+  const snappFee = source.snappFee && source.snappFee > 0 ? source.snappFee : 0;
+  if (snappFee > 0) rows.push({ key: 'snappFee', label: 'کارمزد خرید اقساطی اسنپ‌پی', amount: snappFee });
   const vat = source.vat && source.vat.amount > 0 ? source.vat.amount : 0;
   if (vat > 0) {
     rows.push({
       key: 'vat',
-      label: `مالیات بر ارزش افزوده (${source.vat!.rate.toLocaleString('fa-IR')}٪)`,
+      label: `مالیات بر ارزش افزوده ${source.vat!.rate.toLocaleString('fa-IR')}٪`,
       amount: vat,
     });
   }
-  rows.push({ key: 'net', label: 'مبلغ قابل پرداخت', amount: totals.net + vat, strong: true });
-  rows.push({ key: 'paid', label: 'پرداخت‌شده', amount: totals.paid + vat });
+  const extra = snappFee + vat;
+  rows.push({ key: 'net', label: 'مبلغ قابل پرداخت', amount: totals.net + extra, strong: true });
+  rows.push({ key: 'paid', label: 'پرداخت‌شده', amount: totals.paid + extra });
   if (totals.credit > 0) rows.push({ key: 'credit', label: 'بستانکار', amount: totals.credit, strong: true });
   else rows.push({ key: 'remaining', label: 'باقی‌مانده', amount: totals.remaining, strong: true });
   if (source.customerCredit > 0) {
@@ -183,9 +205,10 @@ export function buildInvoice(source: InvoiceSource): InvoiceBill {
     siteRefunded: source.siteRefunded,
     commission,
     discount: totals.discount,
+    snappFee,
     vat,
-    net: totals.net + vat,
-    paid: totals.paid + vat,
+    net: totals.net + extra,
+    paid: totals.paid + extra,
     remaining: totals.remaining,
     credit: totals.credit,
     customerCredit: source.customerCredit,

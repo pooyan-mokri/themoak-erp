@@ -446,7 +446,7 @@ function VatSection({ vat }: { vat: VatReport }) {
                 <th className="px-3 py-1.5 text-start font-normal">تاریخ</th>
                 <th className="px-3 py-1.5 text-start font-normal">مشتری</th>
                 <th className="px-3 py-1.5 text-end font-normal">بدون مالیات</th>
-                <th className="px-3 py-1.5 text-end font-normal">مالیات</th>
+                <th className="px-3 py-1.5 text-end font-normal">+ مالیات بر ارزش افزوده</th>
                 <th className="px-3 py-1.5 text-end font-normal">مبلغ فاکتور</th>
               </tr>
             </thead>

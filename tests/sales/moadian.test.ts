@@ -220,7 +220,7 @@ beforeEach(async () => {
 
 // ------------------------------------------------------------ the shop
 
-async function shop(options: { goodsId?: string | null; moadian?: Partial<MoadianSettings> } = {}) {
+async function shop(options: { goodsId?: string | null; moadian?: Partial<MoadianSettings>; snapp?: Partial<typeof SNAPPPAY_DEFAULTS> } = {}) {
   const store = await prisma.warehouse.create({ data: { name: 'مشاهیر' } });
   const frame = await prisma.product.create({
     data: { name: 'PANJ - Blue', sku: 'PANJ/BLUE', costPrice: 4_000_000, sellPrice: PRICE, taxGoodsId: options.goodsId === undefined ? GOODS_ID : options.goodsId },
@@ -229,7 +229,7 @@ async function shop(options: { goodsId?: string | null; moadian?: Partial<Moadia
   const customer = await prisma.customer.create({ data: { name: 'سارا' } });
   const saman = await openAccount('بانک سامان');
   const till = await openAccount('صندوق', { type: 'CASH' });
-  const snapp = await saveSnappPaySettings({ ...SNAPPPAY_DEFAULTS, enabled: true, settlementAccountId: saman.id });
+  const snapp = await saveSnappPaySettings({ ...SNAPPPAY_DEFAULTS, customerPaysFee: false, ...options.snapp, enabled: true, settlementAccountId: saman.id });
   assert.equal(snapp.success, true, snapp.message);
   const cert = await saveMoadianCredentialsAction({ certificate: certificatePem, privateKey: privateKeyPem });
   assert.equal(cert.success, true, cert.message);
@@ -335,6 +335,55 @@ test('the invoice in Rial: all Snapp Pay is one line with VAT; a mixed order spl
   assert.equal(mixed.body.filter((i) => i.sstt === 'A').reduce((s, i) => s + i.am, 0), 2);
 });
 
+test('the fee the customer paid is in the Snapp Pay parts\' price, with VAT on it, and the lines still add up', () => {
+  const options = { memoryId: MEMORY_ID, sellerId: SELLER_ID };
+  const issuedAt = new Date('2026-12-03T08:00:00Z');
+  // 10M with Snapp Pay; the customer pays the 1,535,356 fee and VAT on both.
+  const whole = buildMoadianInvoice(
+    { orderNumber: 1, issuedAt, lines: [{ name: 'PANJ', quantity: 1, unitPrice: PRICE, goodsId: GOODS_ID }], discount: 0, snappBase: PRICE, snappFee: 1_535_356, vatRate: 10 },
+    options,
+    1,
+  );
+  assert.equal(whole.body.length, 1);
+  assert.equal(whole.body[0].fee, 115_353_560);
+  assert.equal(whole.header.tadis, 115_353_560);
+  assert.equal(whole.header.tvam, 11_535_356);
+  assert.equal(whole.header.tbill, 126_888_916);
+
+  // The mixed order above, 12M of it with Snapp Pay and its 1,842,428 fee.
+  const mixed = buildMoadianInvoice(
+    {
+      orderNumber: 2,
+      issuedAt,
+      lines: [
+        { name: 'A', quantity: 2, unitPrice: PRICE, goodsId: GOODS_ID },
+        { name: 'B', quantity: 1, unitPrice: 5_000_000, goodsId: GOODS_ID },
+      ],
+      discount: 1_000_000,
+      snappBase: 12_000_000,
+      snappFee: 1_842_428,
+      vatRate: 10,
+    },
+    options,
+    2,
+  );
+  const taxed = mixed.body.filter((item) => item.vra === 10);
+  assert.equal(taxed.reduce((sum, item) => sum + item.adis, 0), 138_424_280);
+  assert.equal(mixed.body.filter((item) => item.vra === 0).reduce((sum, item) => sum + item.adis, 0), 120_000_000);
+  // VAT is rounded per line: within a Rial a line of the order's 1,384,243 Toman.
+  assert.ok(Math.abs(mixed.header.tvam - 13_842_430) <= mixed.body.length);
+  for (const item of mixed.body) {
+    assert.ok(Math.abs(item.am * item.fee - item.prdis) <= 1);
+    assert.ok(item.dis >= 0 && item.dis <= item.prdis);
+    assert.equal(item.adis, item.prdis - item.dis);
+    assert.equal(item.tsstam, item.adis + item.vam);
+  }
+  assert.equal(mixed.header.tprdis, mixed.body.reduce((s, i) => s + i.prdis, 0));
+  assert.equal(mixed.header.tdis, mixed.body.reduce((s, i) => s + i.dis, 0));
+  assert.equal(mixed.header.tadis, mixed.header.tprdis - mixed.header.tdis);
+  assert.equal(mixed.header.tbill, mixed.header.tadis + mixed.header.tvam);
+});
+
 // ------------------------------------------------------------ sending
 
 test('a Snapp Pay sale is signed, encrypted, sent, accepted, and its tax id shows on the invoice', async () => {
@@ -420,6 +469,19 @@ test('a mixed payment reports VAT only on the Snapp Pay share, and the totals ar
   assert.equal(invoice.header.tvam, 12_000_000);
   assert.equal(invoice.header.tbill, 212_000_000);
   assert.deepEqual(tax.problems, []);
+});
+
+test('a sale where the customer paid Snapp Pay\'s deductions is sent with the fee and VAT on it', async () => {
+  const s = await shop({ snapp: { customerPaysFee: true } });
+  const order = await sell(s, 1, PRICE);
+  assert.deepEqual((await rowOf(order.id)).current, { total: 126_888_916, vat: 11_535_356 });
+  const sent = await sendMoadianInvoices([order.id]);
+  assert.equal(sent.success, true, sent.message);
+  assert.deepEqual(tax.problems, []);
+  const invoice = [...tax.invoices.values()][0];
+  assert.equal(invoice.header.tadis, 115_353_560);
+  assert.equal(invoice.header.tvam, 11_535_356);
+  assert.equal(invoice.header.tbill, 126_888_916);
 });
 
 test('a product without a tax goods id is not sent, unless a default is set', async () => {
