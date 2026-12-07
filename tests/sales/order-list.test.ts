@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { prisma, resetDatabase } from '../helpers/db';
 import { setTestRole } from '../stubs/auth';
 import { cancelOrder, createOrder, getOrders, recordOrderPayment } from '@/actions/sales';
-import { filterOrders, orderExportRow, orderRemaining } from '@/lib/order-list';
+import { filterOrders, orderExportRow, orderMatchesSearch, orderRemaining, orderTagCounts } from '@/lib/order-list';
 import { openAccount, stockIn } from './world';
 
 // The actions log every refusal these tests provoke on purpose.
@@ -96,4 +96,44 @@ test('the filters keep Tehran calendar days, the customer by part of the name, t
   assert.deepEqual(numbers(filterOrders(orders, { minAmount: '9000000', maxAmount: '9000000' })), [h.paid.number]);
   assert.deepEqual(numbers(filterOrders(orders, { warehouse: h.central.id })), [h.late.number]);
   assert.deepEqual(numbers(filterOrders(orders, { paymentStatus: 'all', warehouse: 'all' })), numbers(orders));
+});
+
+test('the search box finds an order by its tags too, and the tag filter keeps the orders carrying every chosen tag', () => {
+  const order = (number: number, name: string | null, tags: string[]) => ({
+    number,
+    createdAt: new Date(),
+    status: 'COMPLETED',
+    paymentStatus: 'PAID',
+    totalAmount: 1,
+    customer: name ? { name } : null,
+    tags,
+    items: [],
+  });
+  const orders = [
+    order(101, 'سارا احمدی', ['اینستاگرام', 'هدیه']),
+    order(102, 'Ali Rezaei', ['اینستاگرام']),
+    order(103, null, ['VIP', 'هديه']), // typed with the Arabic ي
+    order(104, 'مریم', []),
+  ];
+  const found = (query: string) => orders.filter((o) => orderMatchesSearch(o, query)).map((o) => o.number);
+
+  assert.deepEqual(found('اینستا'), [101, 102], 'part of a tag');
+  assert.deepEqual(found('#هدیه'), [101, 103], 'a leading # and the Arabic ي do not matter');
+  assert.deepEqual(found('vip'), [103], 'case does not matter');
+  assert.deepEqual(found('سارا'), [101], 'the customer, as before');
+  assert.deepEqual(found('عمومی'), [103], 'an order with no customer is «مشتری عمومی»');
+  assert.deepEqual(found('۱۰۲'), [102], 'the number, in Persian digits too');
+  assert.deepEqual(found('  '), [101, 102, 103, 104]);
+
+  const kept = (tags: string[]) => filterOrders(orders, { tags }).map((o) => o.number);
+  assert.deepEqual(kept(['اینستاگرام']), [101, 102]);
+  assert.deepEqual(kept(['اینستاگرام', 'هدیه']), [101], 'every chosen tag');
+  assert.deepEqual(kept(['هدیه']), [101, 103]);
+  assert.deepEqual(kept([]), [101, 102, 103, 104]);
+
+  assert.deepEqual(orderTagCounts(orders), [
+    { tag: 'اینستاگرام', count: 2 },
+    { tag: 'هدیه', count: 2 },
+    { tag: 'VIP', count: 1 },
+  ]);
 });

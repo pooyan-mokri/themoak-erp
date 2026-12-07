@@ -18,6 +18,8 @@ export interface Payroll {
   amount: number;
   bonuses: number;
   deductions: number;
+  /** Salary advances (مساعده) taken off this payslip. */
+  advances?: number;
   netAmount: number;
   paidAmount: number;
   periodMonth: number;
@@ -161,7 +163,12 @@ export function PayrollList({
         <Figure
           label="جمع خالص"
           value={current.length ? fa(sum(current, (p) => p.netAmount)) : '—'}
-          note={current.length ? `پس از ${fa(sum(current, (p) => p.deductions))} کسورات` : undefined}
+          note={
+            current.length
+              ? `پس از ${fa(sum(current, (p) => p.deductions))} کسورات` +
+                (sum(current, (p) => p.advances ?? 0) > 0 ? ` و ${fa(sum(current, (p) => p.advances ?? 0))} مساعده` : '')
+              : undefined
+          }
         />
         <Figure
           label="مانده پرداخت"
@@ -255,6 +262,7 @@ export function PayrollList({
                   <th className="h-9 px-3 text-end font-normal">حقوق پایه</th>
                   <th className="h-9 px-3 text-end font-normal">پاداش</th>
                   <th className="h-9 px-3 text-end font-normal">کسورات</th>
+                  <th className="h-9 px-3 text-end font-normal">مساعده</th>
                   <th className="h-9 px-3 text-end font-normal">خالص</th>
                   <th className="h-9 px-3 text-end font-normal">پرداخت شده</th>
                   <th className="h-9 px-3 text-end font-normal">باقیمانده</th>
@@ -265,7 +273,7 @@ export function PayrollList({
               <tbody>
                 {rows.length === 0 ? (
                   <tr>
-                    <td colSpan={10} className="h-24 text-center text-[13px] text-muted-foreground">
+                    <td colSpan={11} className="h-24 text-center text-[13px] text-muted-foreground">
                       {payrolls.length === 0
                         ? `هیچ فیش حقوقی ثبت نشده است.${onNew ? ' با «فیش حقوقی جدید» اولین فیش را بزنید.' : ''}`
                         : 'فیشی با این نما پیدا نشد.'}
@@ -282,6 +290,7 @@ export function PayrollList({
                         <td className="px-3 text-end tabular-nums">{fa(payroll.amount)}</td>
                         <td className="px-3 text-end tabular-nums">{payroll.bonuses ? fa(payroll.bonuses) : '—'}</td>
                         <td className="px-3 text-end tabular-nums">{payroll.deductions ? fa(payroll.deductions) : '—'}</td>
+                        <td className="px-3 text-end tabular-nums">{payroll.advances ? fa(payroll.advances) : '—'}</td>
                         <td className="px-3 text-end font-medium tabular-nums">{fa(payroll.netAmount)}</td>
                         <td className="px-3 text-end tabular-nums text-muted-foreground">{payroll.paidAmount ? fa(payroll.paidAmount) : '—'}</td>
                         <td className="px-3 text-end tabular-nums">{remaining > 0 ? fa(remaining) : '—'}</td>

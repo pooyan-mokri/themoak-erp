@@ -97,30 +97,73 @@ export async function createPayroll(prevState: ActionState, formData: FormData):
       };
     }
 
-    const netAmount = amount + bonuses - deductions;
+    const earned = amount + bonuses - deductions;
     // As updatePayroll: a payslip that pays nothing or less than nothing is a typo.
-    if (!(netAmount > 0)) {
+    if (!(earned > 0)) {
       return { message: 'حقوق خالص (حقوق + پاداش − کسورات) باید بیشتر از صفر باشد.', success: false };
     }
 
-    await prisma.payroll.create({
-      data: {
-        employeeId,
-        amount: new Prisma.Decimal(amount),
-        bonuses: new Prisma.Decimal(bonuses),
-        deductions: new Prisma.Decimal(deductions),
-        netAmount: new Prisma.Decimal(netAmount),
-        paidAmount: new Prisma.Decimal(0),
-        periodMonth,
-        periodYear,
-        description: description || undefined,
-        status: 'PENDING',
-      },
+    const taken = await prisma.$transaction(async (tx: any) => {
+      // As createSalaryAdvance: an advance booked at this moment waits, and is
+      // either taken off below or finds this payslip and comes off it itself.
+      await tx.$queryRaw`SELECT id FROM "Employee" WHERE id = ${employeeId} FOR UPDATE`;
+      // The salary advances (مساعده) still open for this period or an earlier
+      // one come off the net pay, oldest first, as many as it has room for;
+      // the rest wait for the next payslip (src/actions/salary-advance.ts).
+      const open = await tx.salaryAdvance.findMany({
+        where: {
+          employeeId,
+          status: 'OPEN',
+          OR: [{ periodYear: { lt: periodYear } }, { periodYear, periodMonth: { lte: periodMonth } }],
+        },
+        orderBy: [{ periodYear: 'asc' }, { periodMonth: 'asc' }, { date: 'asc' }],
+      });
+      const takeOff: string[] = [];
+      let advances = 0;
+      for (const advance of open) {
+        const value = Number(advance.amount);
+        if (advances + value > earned + 0.01) continue;
+        advances += value;
+        takeOff.push(advance.id);
+      }
+      const netAmount = earned - advances;
+
+      const payroll = await tx.payroll.create({
+        data: {
+          employeeId,
+          amount: new Prisma.Decimal(amount),
+          bonuses: new Prisma.Decimal(bonuses),
+          deductions: new Prisma.Decimal(deductions),
+          advances: new Prisma.Decimal(advances),
+          netAmount: new Prisma.Decimal(netAmount),
+          paidAmount: new Prisma.Decimal(0),
+          periodMonth,
+          periodYear,
+          description: description || undefined,
+          // Advances that cover the whole net pay leave nothing to pay.
+          status: netAmount <= 0.01 ? 'PAID' : 'PENDING',
+        },
+      });
+      if (takeOff.length > 0) {
+        await tx.salaryAdvance.updateMany({
+          where: { id: { in: takeOff } },
+          data: { status: 'DEDUCTED', payrollId: payroll.id },
+        });
+      }
+      return { advances, count: takeOff.length, left: open.length - takeOff.length };
     });
 
     revalidatePath('/dashboard/accounting/payroll');
-    return { message: 'فیش حقوقی با موفقیت ثبت شد.', success: true };
+    revalidatePath('/dashboard/accounting/advances');
+    const advanceNote =
+      taken.count > 0
+        ? ` ${taken.count.toLocaleString('fa-IR')} مساعده به مبلغ ${Math.round(taken.advances).toLocaleString('fa-IR')} تومان از آن کسر شد.`
+        : '';
+    const leftNote =
+      taken.left > 0 ? ` ${taken.left.toLocaleString('fa-IR')} مساعده دیگر جا نشد و از فیش بعدی کسر می‌شود.` : '';
+    return { message: `فیش حقوقی با موفقیت ثبت شد.${advanceNote}${leftNote}`, success: true };
   } catch (error: unknown) {
+    if ((error as any)?.code === 'P2002') return { message: 'برای این دوره قبلاً فیش حقوقی ثبت شده است.', success: false };
     console.error('Error creating payroll:', error);
     return {
       message: userMessage(error, 'خطا در ثبت فیش حقوقی.'),
@@ -301,6 +344,7 @@ const PayrollEditSchema = z.object({
 /**
  * Correct a payslip already recorded — the base pay, a bonus or sales
  * commission added, a deduction. Admin only, and written to the activity log.
+ * The salary advances taken off it stay: net = amount + bonuses − deductions − advances.
  * It moves no money: payments already made stay exactly as they are, and the
  * payslip's status follows its new net pay. A net pay below what has already
  * been paid is refused.
@@ -317,8 +361,10 @@ export async function updatePayroll(
     return { success: false, errors: parsed.error.flatten().fieldErrors, message: 'مبلغ‌ها را درست وارد کنید.' };
   }
   const { amount, bonuses, deductions, description } = parsed.data;
-  const netAmount = amount + bonuses - deductions;
-  if (!(netAmount > 0)) return { success: false, message: 'حقوق خالص (حقوق + پاداش − کسورات) باید بیشتر از صفر باشد.' };
+  if (!(amount + bonuses - deductions > 0)) {
+    return { success: false, message: 'حقوق خالص (حقوق + پاداش − کسورات) باید بیشتر از صفر باشد.' };
+  }
+  let netAmount = 0;
 
   try {
     const change = await prisma.$transaction(async (tx: any) => {
@@ -327,6 +373,13 @@ export async function updatePayroll(
       if (locked.length === 0) throw new Error('فیش حقوقی یافت نشد.');
       const payroll = await tx.payroll.findUnique({ where: { id: payrollId }, include: { employee: true } });
       const paid = Number(payroll.paidAmount);
+      const advances = Number(payroll.advances);
+      netAmount = amount + bonuses - deductions - advances;
+      if (netAmount < -0.01) {
+        throw new Error(
+          `مساعده‌های کسرشده از این فیش (${Math.round(advances).toLocaleString('fa-IR')} تومان) بیشتر از حقوق خالص جدید است.`,
+        );
+      }
       if (netAmount < paid - 0.01) {
         throw new Error(
           `حقوق خالص جدید (${Math.round(netAmount).toLocaleString('fa-IR')} تومان) کمتر از مبلغی است که پرداخت شده ` +
@@ -395,6 +448,7 @@ export async function getPayrolls(employeeId?: string, status?: string) {
       amount: Number(p.amount),
       bonuses: Number(p.bonuses) || 0,
       deductions: Number(p.deductions) || 0,
+      advances: Number(p.advances) || 0,
       netAmount: Number(p.netAmount),
       paidAmount: Number(p.paidAmount),
       description: p.description ?? undefined,
@@ -445,6 +499,7 @@ export async function getPayrollById(id: string) {
       amount: Number(payroll.amount),
       bonuses: Number(payroll.bonuses) || 0,
       deductions: Number(payroll.deductions) || 0,
+      advances: Number(payroll.advances) || 0,
       netAmount: Number(payroll.netAmount),
       paidAmount: Number(payroll.paidAmount),
       description: payroll.description ?? undefined,

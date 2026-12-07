@@ -66,6 +66,7 @@ const DESTINATIONS: Destination[] = [
   { label: 'خرید و تامین‌کنندگان', href: '/dashboard/suppliers', icon: Truck },
   { label: 'کارمندان', href: '/dashboard/accounting/employees', icon: UserCircle },
   { label: 'حقوق و دستمزد', href: '/dashboard/accounting/payroll', icon: Wallet, words: 'فیش' },
+  { label: 'مساعده', href: '/dashboard/accounting/advances', icon: Wallet, words: 'پیش پرداخت حقوق' },
   { label: 'پروژه‌ها', href: '/dashboard/projects', icon: Briefcase, words: 'وظیفه' },
   { label: 'بازاریابی', href: '/dashboard/marketing', icon: Megaphone },
   { label: 'گزارشات', href: '/dashboard/reports', icon: BarChart3 },

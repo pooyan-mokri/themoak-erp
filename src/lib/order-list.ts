@@ -19,6 +19,7 @@ type ListedOrder = {
   wooId?: number | null;
   siteReference?: string | null;
   customer?: { name?: string | null } | null;
+  tags?: string[] | null;
   items: Array<{ quantity: number; warehouse?: { id: string } | null }>;
 };
 
@@ -43,11 +44,13 @@ export type OrderFilters = {
   minAmount?: string;
   maxAmount?: string;
   warehouse?: string;
+  /** Tags the order must carry, every one of them. */
+  tags?: string[];
 };
 
 /** The orders the advanced filter keeps. Days are the viewer's own calendar days. */
 export function filterOrders<T extends ListedOrder>(orders: T[], filters: OrderFilters): T[] {
-  const { from, to, customer, paymentStatus = 'all', minAmount, maxAmount, warehouse = 'all' } = filters;
+  const { from, to, customer, paymentStatus = 'all', minAmount, maxAmount, warehouse = 'all', tags = [] } = filters;
   return orders.filter((order) => {
     if (from) {
       const start = new Date(from); start.setHours(0, 0, 0, 0);
@@ -63,8 +66,48 @@ export function filterOrders<T extends ListedOrder>(orders: T[], filters: OrderF
     if (minAmount && finalAmount < Number(minAmount)) return false;
     if (maxAmount && finalAmount > Number(maxAmount)) return false;
     if (warehouse !== 'all' && !order.items.some((item) => item.warehouse?.id === warehouse)) return false;
+    if (tags.length > 0) {
+      const carried = new Set((order.tags ?? []).map(normalizeTag));
+      if (!tags.every((tag) => carried.has(normalizeTag(tag)))) return false;
+    }
     return true;
   });
+}
+
+/** A tag as compared: trimmed, case and Arabic ي/ك folded, a leading # dropped. */
+function normalizeTag(tag: string): string {
+  return tag.trim().replace(/^#+/, '').replace(/ي/g, 'ی').replace(/ك/g, 'ک').toLowerCase();
+}
+
+/**
+ * The search box: the order's number, its customer's name, or one of its tags
+ * holds the text. «#12» finds order 12 and the tags that hold «12»; Persian
+ * digits are read as digits.
+ */
+export function orderMatchesSearch(order: Pick<ListedOrder, 'number' | 'customer' | 'tags'>, query: string): boolean {
+  const q = normalizeTag(query.replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))));
+  if (!q) return true;
+  if (String(order.number).includes(q)) return true;
+  if (normalizeTag(order.customer?.name || 'مشتری عمومی').includes(q)) return true;
+  return (order.tags ?? []).some((tag) => normalizeTag(tag).includes(q));
+}
+
+/** Every tag on these orders, the most used first, each with how many orders carry it. */
+export function orderTagCounts(orders: Array<Pick<ListedOrder, 'tags'>>): Array<{ tag: string; count: number }> {
+  const counts = new Map<string, { tag: string; count: number }>();
+  for (const order of orders) {
+    // An order counts once per tag, however it was typed on it.
+    const seen = new Set<string>();
+    for (const tag of order.tags ?? []) {
+      const key = normalizeTag(tag);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      const entry = counts.get(key);
+      if (entry) entry.count += 1;
+      else counts.set(key, { tag: tag.trim().replace(/^#+/, ''), count: 1 });
+    }
+  }
+  return Array.from(counts.values()).sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, 'fa'));
 }
 
 /** One order as a row of the Excel export. */

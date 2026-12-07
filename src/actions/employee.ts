@@ -212,14 +212,15 @@ export async function deleteEmployee(id: string) {
     // Payslips go with the employee (onDelete: Cascade), and with them the
     // record of what was paid, while the money rows stay; an out-of-pocket
     // expense would make the delete fail with a database error.
-    const [payrolls, transactions] = await Promise.all([
+    const [payrolls, transactions, advances] = await Promise.all([
       prisma.payroll.count({ where: { employeeId: id } }),
       prisma.transaction.count({ where: { employeeId: id } }),
+      prisma.salaryAdvance.count({ where: { employeeId: id } }),
     ]);
-    if (payrolls > 0 || transactions > 0) {
+    if (payrolls > 0 || transactions > 0 || advances > 0) {
       return {
         success: false,
-        message: 'این کارمند فیش حقوقی یا تراکنش ثبت‌شده دارد و نمی‌تواند حذف شود.',
+        message: 'این کارمند فیش حقوقی، مساعده یا تراکنش ثبت‌شده دارد و نمی‌تواند حذف شود.',
       };
     }
 

@@ -1,6 +1,7 @@
 import { getPayrolls } from '@/actions/payroll';
 import { getEmployees } from '@/actions/employee';
 import { getAccounts } from '@/actions/accounting';
+import { getSalaryAdvances } from '@/actions/salary-advance';
 import { PayrollWrapper } from '@/components/accounting/payroll-wrapper';
 import { getCurrentRole, hasPermission, requireRouteAccess } from '@/lib/access';
 
@@ -12,8 +13,16 @@ export default async function PayrollPage() {
   const accounts = await getAccounts();
   const isAdmin = (await getCurrentRole()) === 'ADMIN';
   const canManage = await hasPermission('payroll.manage');
+  const openAdvances = (await getSalaryAdvances()).filter((a) => a.status === 'OPEN');
 
   return (
-    <PayrollWrapper initialPayrolls={payrolls} employees={employees} accounts={accounts} isAdmin={isAdmin} canManage={canManage} />
+    <PayrollWrapper
+      initialPayrolls={payrolls}
+      employees={employees}
+      accounts={accounts}
+      isAdmin={isAdmin}
+      canManage={canManage}
+      openAdvances={openAdvances}
+    />
   );
 }
