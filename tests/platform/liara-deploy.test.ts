@@ -270,9 +270,16 @@ test('on Liara the start hook pins the clock to UTC, and ends the process instea
 // ---------------------------------------------------------------- scripts/db-deploy.mjs, for real
 
 /** Runs scripts/db-deploy.mjs against a database; resolves with its exit code and output. */
-function dbDeploy(databaseUrl: string, onOutput?: (text: string) => void): Promise<{ code: number; output: string }> {
+function dbDeploy(
+  databaseUrl: string,
+  onOutput?: (text: string) => void,
+  env: Record<string, string> = {},
+): Promise<{ code: number; output: string }> {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, ['scripts/db-deploy.mjs'], { cwd: ROOT, env: { ...process.env, DATABASE_URL: databaseUrl } });
+    const child = spawn(process.execPath, ['scripts/db-deploy.mjs'], {
+      cwd: ROOT,
+      env: { DB_DEPLOY_RETRY_PAUSE_MS: '200', ...process.env, ...env, DATABASE_URL: databaseUrl },
+    });
     let output = '';
     const take = (chunk: Buffer) => {
       output += chunk.toString();
@@ -335,6 +342,23 @@ test('a second instance waits for the first one\'s lock, then runs', async () =>
   }
 });
 
+test('a lock held by a session silent past the stale time (its instance gone, the database never told) is ended, and the deploy runs', async () => {
+  const holder = lockHolder();
+  try {
+    const [{ locked }]: any = await holder.$queryRawUnsafe(`SELECT pg_try_advisory_lock(${LOCK}) AS locked`);
+    assert.equal(locked, true);
+    // The holder sends nothing from here on, as a session whose process died while the database was away.
+    const { code, output } = await dbDeploy(process.env.DATABASE_URL!, undefined, { DB_DEPLOY_STALE_LOCK_MS: '3000' });
+    assert.equal(code, 0, output);
+    assert.match(output, /held by a session silent for \d+s, whose instance is gone; ending it/);
+    assert.ok(output.indexOf('ending it') < output.indexOf('lock taken'));
+    await assert.rejects(holder.$queryRawUnsafe('SELECT 1'), 'the dead session was ended');
+  } finally {
+    await holder.$disconnect().catch(() => undefined);
+  }
+  assert.equal(await lockIsFree(), true);
+});
+
 test('db:deploy ends non-zero, running nothing after it, when a step fails or the database is unreachable', async () => {
   await resetDatabase();
   // A column the code does not know, with data in it: db push refuses to drop it without --accept-data-loss.
@@ -344,6 +368,9 @@ test('db:deploy ends non-zero, running nothing after it, when a step fails or th
     const failed = await dbDeploy(process.env.DATABASE_URL!);
     assert.notEqual(failed.code, 0, failed.output);
     assert.match(failed.output, /data loss/i);
+    // A step that fails is tried again before it counts as failed: a moment without the database passes.
+    assert.match(failed.output, /trying again in/);
+    assert.match(failed.output, /attempt 3 of 3/);
     assert.match(failed.output, /\[db:deploy\] failed \(exit \d+\); the steps after it were not run/);
     assert.ok(!failed.output.includes('backfill-order-money'), 'no backfill ran after the failed push');
     const [{ kept }]: any = await prisma.$queryRawUnsafe(`SELECT "liara_probe" AS kept FROM "Lead" WHERE id = 'probe'`);
