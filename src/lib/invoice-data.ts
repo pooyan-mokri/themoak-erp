@@ -99,6 +99,7 @@ export async function loadInvoiceData(orderId: string): Promise<InvoiceData | nu
     customerCredit: order.customerId ? await creditBalance(prisma, order.customerId) : 0,
     items,
     vat: snappPay ? { amount: snappPay.vatAmount, rate: snappPay.vatRate } : undefined,
+    snappFee: snappPay?.feeAmount,
   });
 
   return {

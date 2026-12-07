@@ -26,6 +26,7 @@ export function SnappPaySettingsForm({ initial, accounts }: { initial: SnappPayS
     vatRate: Number(settings.vatRate) || 0,
     commissionRate: Number(settings.commissionRate) || 0,
     commissionVatRate: Number(settings.commissionVatRate) || 0,
+    customerPaysFee: settings.customerPaysFee,
   });
 
   const save = async () => {
@@ -51,10 +52,22 @@ export function SnappPaySettingsForm({ initial, accounts }: { initial: SnappPayS
             />
           </div>
         </FieldRow>
-        <FieldRow label="کمیسیون اسنپ‌پی (٪)" htmlFor="snapp-commission" hint="درصد قرارداد؛ از مبلغی که اسنپ‌پی از مشتری می‌گیرد (قیمت + مالیات).">
+        <FieldRow
+          label="کارمزد به عهدهٔ مشتری"
+          hint="کمیسیون اسنپ‌پی و مالیات آن به قیمت اضافه می‌شود، طوری که پس از کسر آن‌ها و پرداخت مالیات بر ارزش افزوده، کل قیمت کالا برای ما بماند."
+        >
+          <div className="flex h-9 items-center">
+            <Switch
+              checked={settings.customerPaysFee}
+              onCheckedChange={(customerPaysFee) => setSettings((prev) => ({ ...prev, customerPaysFee }))}
+              aria-label="کارمزد اسنپ‌پی به عهدهٔ مشتری"
+            />
+          </div>
+        </FieldRow>
+        <FieldRow label="کمیسیون اسنپ‌پی (٪)" htmlFor="snapp-commission" hint="درصد قرارداد؛ از کل مبلغی که در اسنپ‌پی ثبت می‌شود.">
           <Input id="snapp-commission" type="number" min="0" max="100" step="0.01" dir="ltr" value={settings.commissionRate} onChange={number('commissionRate')} />
         </FieldRow>
-        <FieldRow label="مالیات بر ارزش افزوده فروش (٪)" htmlFor="snapp-vat" hint="روی قیمت به فاکتور اضافه می‌شود و مشتری آن را از طریق اسنپ‌پی می‌پردازد؛ بدهی به سازمان مالیاتی است، نه درآمد.">
+        <FieldRow label="مالیات بر ارزش افزوده فروش (٪)" htmlFor="snapp-vat" hint="به‌علاوهٔ فاکتور، روی قیمت (و کارمزد)؛ مشتری آن را از طریق اسنپ‌پی می‌پردازد و ما آن را به سامانهٔ مودیان می‌پردازیم. درآمد نیست.">
           <Input id="snapp-vat" type="number" min="0" max="100" step="0.01" dir="ltr" value={settings.vatRate} onChange={number('vatRate')} />
         </FieldRow>
         <FieldRow label="مالیات کمیسیون (٪)" htmlFor="snapp-commission-vat" hint="مالیاتی که اسنپ‌پی روی کمیسیون خود می‌گیرد؛ اعتبار مالیاتی ما در سامانهٔ مودیان است.">
@@ -91,16 +104,28 @@ export function SnappPaySettingsForm({ initial, accounts }: { initial: SnappPayS
         <StatusNote tone="neutral" className="mt-3">
           <p className="mb-1.5 font-medium">نمونه برای کالای {fa(EXAMPLE)} تومانی</p>
           <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 tabular-nums">
-            <dt>مالیات بر ارزش افزوده ({fa(Number(settings.vatRate) || 0)}٪)</dt>
+            <dt>قیمت کالا</dt>
+            <dd>{fa(example.base)}</dd>
+            {example.fee > 0 && (
+              <>
+                <dt>+ کارمزد اسنپ‌پی و مالیات آن (به عهدهٔ مشتری)</dt>
+                <dd>{fa(example.fee)}</dd>
+              </>
+            )}
+            <dt>+ مالیات بر ارزش افزوده {fa(Number(settings.vatRate) || 0)}٪ (سهم سامانهٔ مودیان)</dt>
             <dd>{fa(example.vat)}</dd>
-            <dt>مبلغ فاکتور (پرداخت مشتری به اسنپ‌پی)</dt>
-            <dd>{fa(example.charged)}</dd>
-            <dt>کمیسیون اسنپ‌پی</dt>
-            <dd>− {fa(example.commission)}</dd>
-            <dt>مالیات کمیسیون</dt>
-            <dd>− {fa(example.commissionVat)}</dd>
+            <dt className="font-medium">مبلغ فاکتور و مبلغ ثبت در اسنپ‌پی</dt>
+            <dd className="font-medium">{fa(example.charged)}</dd>
+            <dt>− کمیسیون اسنپ‌پی</dt>
+            <dd>{fa(example.commission)}</dd>
+            <dt>− مالیات کمیسیون</dt>
+            <dd>{fa(example.commissionVat)}</dd>
             <dt className="font-medium">واریزی اسنپ‌پی به حساب ما</dt>
             <dd className="font-medium">{fa(example.net)}</dd>
+            <dt>− مالیات بر ارزش افزوده (پرداخت به سامانهٔ مودیان)</dt>
+            <dd>{fa(example.vat)}</dd>
+            <dt className="font-medium">می‌ماند برای فروشگاه</dt>
+            <dd className="font-medium">{fa(example.net - example.vat)}</dd>
           </dl>
         </StatusNote>
 

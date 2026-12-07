@@ -16,6 +16,7 @@ import {
 } from '@/actions/snapppay';
 import { SNAPPPAY_DEFAULTS, expectedPayoutDate, snappPayAmounts } from '@/lib/snapppay';
 import { DUPLICATE_REQUEST_MESSAGE } from '@/lib/request-id';
+import { loadInvoiceData } from '@/lib/invoice-data';
 import { assertInvariants, balanceOf, openAccount, stockIn } from './world';
 
 console.error = () => {};
@@ -24,6 +25,8 @@ const PRICE = 10_000_000;
 const COST = 4_000_000;
 // 10,000,000 + 10% VAT = 11,000,000 charged; 11% commission 1,210,000; its 10% VAT 121,000.
 const NET = 9_669_000;
+/** Most tests here are of the store bearing Snapp Pay's deductions; the customer paying them is tested below. */
+const STORE_BEARS = { ...SNAPPPAY_DEFAULTS, customerPaysFee: false };
 
 beforeEach(async () => {
   beforeQuery.fn = null;
@@ -32,14 +35,14 @@ beforeEach(async () => {
 });
 after(() => prisma.$disconnect());
 
-async function shop(enabled = true) {
+async function shop(enabled = true, rates: Partial<typeof SNAPPPAY_DEFAULTS> = STORE_BEARS) {
   const store = await prisma.warehouse.create({ data: { name: 'مشاهیر' } });
   const frame = await prisma.product.create({ data: { name: 'PANJ - Blue', sku: 'PANJ/BLUE', costPrice: COST, sellPrice: PRICE } });
   await stockIn(frame.id, store.id, 10);
   const customer = await prisma.customer.create({ data: { name: 'سارا' } });
   const saman = await openAccount('بانک سامان');
   const till = await openAccount('صندوق', { type: 'CASH' });
-  const saved = await saveSnappPaySettings({ ...SNAPPPAY_DEFAULTS, enabled, settlementAccountId: saman.id });
+  const saved = await saveSnappPaySettings({ ...SNAPPPAY_DEFAULTS, ...rates, enabled, settlementAccountId: saman.id });
   assert.equal(saved.success, true, saved.message);
   return { store, frame, customer, saman, till };
 }
@@ -63,8 +66,9 @@ function sell(s: Shop, quantity: number, snappPayAmount: number, extra: Partial<
 const snappAccount = () => prisma.account.findFirstOrThrow({ where: { type: 'SNAPPPAY' } });
 
 test('the amounts: VAT on top, commission on what was charged, VAT on the commission', () => {
-  assert.deepEqual(snappPayAmounts(PRICE, SNAPPPAY_DEFAULTS), {
+  assert.deepEqual(snappPayAmounts(PRICE, STORE_BEARS), {
     base: PRICE,
+    fee: 0,
     vat: 1_000_000,
     charged: 11_000_000,
     commission: 1_210_000,
@@ -131,7 +135,7 @@ test('part in cash, part with Snapp Pay', async () => {
   const order = await prisma.order.findFirstOrThrow();
   assert.equal(order.paymentStatus, 'PAID');
   assert.equal(await balanceOf(s.till.id), 4_000_000);
-  assert.equal(Number((await snappAccount()).balance), snappPayAmounts(6_000_000, SNAPPPAY_DEFAULTS).net);
+  assert.equal(Number((await snappAccount()).balance), snappPayAmounts(6_000_000, STORE_BEARS).net);
   await assertInvariants();
 });
 
@@ -304,4 +308,121 @@ test('settings: only an admin saves them, and enabling needs a Saman (bank) acco
   assert.equal((await saveSnappPaySettings({ ...SNAPPPAY_DEFAULTS, enabled: true, settlementAccountId: null })).success, false);
   assert.equal((await saveSnappPaySettings({ ...SNAPPPAY_DEFAULTS, enabled: true, settlementAccountId: s.till.id })).success, false);
   assert.equal((await saveSnappPaySettings({ ...SNAPPPAY_DEFAULTS, commissionRate: 150, settlementAccountId: s.saman.id })).success, false);
+});
+
+// ------------------------------------------------------------ the customer pays Snapp Pay's deductions (the default)
+
+const CUSTOMER_PAYS = SNAPPPAY_DEFAULTS;
+// 10,000,000 → 11,535,356 before VAT (fee 1,535,356), VAT 1,153,536, 12,688,892 charged;
+// commission 1,395,778 and its VAT 139,578 → Snapp Pay deposits 11,153,536 = the price + the VAT we owe.
+const FEE = 1_535_356;
+const FEE_VAT = 1_153_536;
+const FEE_NET = 11_153_536;
+
+test('the customer pays the deductions: the deposit less the VAT is the price, to the Toman', () => {
+  assert.equal(CUSTOMER_PAYS.customerPaysFee, true);
+  // Snapp Pay's own example: 11% commission and 10% VAT on it come to 12.1% of what is charged.
+  assert.deepEqual(snappPayAmounts(28_000_000, CUSTOMER_PAYS), {
+    base: 28_000_000,
+    fee: 4_298_997,
+    vat: 3_229_900,
+    charged: 35_528_897,
+    commission: 3_908_179,
+    commissionVat: 390_818,
+    net: 31_229_900,
+  });
+  for (const base of [PRICE, 1_234_567, 999, 32, 87_654_321]) {
+    const a = snappPayAmounts(base, CUSTOMER_PAYS);
+    assert.equal(a.charged, base + a.fee + a.vat);
+    // Never a Toman short; at most one over, from rounding.
+    assert.ok(a.net - a.vat - base >= 0 && a.net - a.vat - base <= 1, `base ${base}`);
+  }
+  // A different VAT rate in the settings is used throughout.
+  const nine = snappPayAmounts(PRICE, { ...CUSTOMER_PAYS, vatRate: 9 });
+  assert.equal(nine.vat, Math.round((PRICE + nine.fee) * 0.09));
+  assert.ok(nine.net - nine.vat - PRICE >= 0 && nine.net - nine.vat - PRICE <= 1);
+});
+
+test('a sale where the customer pays the deductions: the price is paid, the fee is income, the invoice adds fee and VAT', async () => {
+  const s = await shop(true, CUSTOMER_PAYS);
+  const result = await sell(s, 1, PRICE);
+  assert.equal(result.success, true, result.message);
+
+  const order = await prisma.order.findFirstOrThrow({ include: { snappPay: true } });
+  assert.equal(order.paymentStatus, 'PAID');
+  assert.equal(Number(order.paidAmount), PRICE);
+  assert.equal(Number(order.snappPay?.baseAmount), PRICE);
+  assert.equal(Number(order.snappPay?.feeAmount), FEE);
+  assert.equal(Number(order.snappPay?.vatAmount), FEE_VAT);
+  assert.equal(Number(order.snappPay?.commissionAmount), 1_395_778);
+  assert.equal(Number(order.snappPay?.commissionVatAmount), 139_578);
+  assert.equal(Number((await snappAccount()).balance), FEE_NET);
+
+  // Profit: the price and the fee in, the commission and the goods out; VAT is neither.
+  const pl = await getProfitAndLoss();
+  assert.equal(pl.totalIncome, PRICE + FEE);
+  assert.equal(pl.totalExpense, 1_395_778 + COST);
+  const sheet = await getBalanceSheet(new Date());
+  assert.equal(sheet.assets.snappPayReceivable, FEE_NET);
+  assert.equal(sheet.liabilities.vatPayable, FEE_VAT - 139_578);
+  assert.equal(sheet.assets.accountsReceivable, 0);
+
+  const view = await getOrder(order.id);
+  assert.equal(view?.snappPay?.feeAmount, FEE);
+  assert.equal(view?.snappPay?.chargedAmount, PRICE + FEE + FEE_VAT);
+  // The fee is not a payment toward the price.
+  assert.deepEqual(view?.received.map((row: any) => row.amountInToman), [PRICE]);
+
+  // The invoice: the goods, + the fee, + VAT at the settings' rate, and the customer's total.
+  const invoice = (await loadInvoiceData(order.id))!;
+  const row = (key: string) => invoice.bill.rows.find((r) => r.key === key);
+  assert.equal(row('snappFee')?.amount, FEE);
+  assert.equal(row('vat')?.amount, FEE_VAT);
+  assert.match(row('vat')!.label, /مالیات بر ارزش افزوده ۱۰٪/);
+  assert.equal(row('net')?.amount, PRICE + FEE + FEE_VAT);
+  assert.equal(invoice.snappPay?.chargedAmount, PRICE + FEE + FEE_VAT);
+  await assertInvariants();
+});
+
+test('a return when the customer paid the deductions gives back its share of the fee too', async () => {
+  const s = await shop(true, CUSTOMER_PAYS);
+  await sell(s, 2, 2 * PRICE);
+  const two = snappPayAmounts(2 * PRICE, CUSTOMER_PAYS);
+  const order = await prisma.order.findFirstOrThrow({ include: { items: true } });
+  const result = await returnOrderItem(
+    null,
+    form({ orderId: order.id, orderItemId: order.items[0].id, quantity: '1', accountId: s.till.id, warehouseId: s.store.id }),
+  );
+  assert.equal(result.success, true, result.message);
+  assert.equal(await balanceOf(s.till.id), 0);
+  const sale = await prisma.snappPaySale.findFirstOrThrow();
+  assert.equal(Number(sale.baseAmount), PRICE);
+  // Half of everything comes off, to the Toman.
+  assert.ok(Math.abs(Number(sale.feeAmount) - two.fee / 2) <= 1);
+  assert.ok(Math.abs(Number(sale.vatAmount) - two.vat / 2) <= 1);
+  const net = Number(sale.baseAmount) + Number(sale.feeAmount) + Number(sale.vatAmount) - Number(sale.commissionAmount) - Number(sale.commissionVatAmount);
+  assert.equal(Number((await snappAccount()).balance), net);
+  assert.equal((await getSnappPayOverview()).balance, net);
+  // Revenue: 20M and the whole fee in, then 10M and half the fee back.
+  const pl = await getProfitAndLoss();
+  assert.equal(pl.totalIncome, 2 * PRICE + two.fee - Number(sale.feeAmount));
+  await assertInvariants();
+});
+
+test('the VAT report counts the fee in the taxable amount', async () => {
+  const s = await shop(true, CUSTOMER_PAYS);
+  await sell(s, 1, PRICE);
+  const report = await getSnappPayVatReport();
+  assert.equal(report.rows.length, 1);
+  assert.equal(report.totals.vat, FEE_VAT);
+  assert.equal(report.totals.charged, PRICE + FEE + FEE_VAT);
+  assert.equal(report.totals.vatDue, FEE_VAT - 139_578);
+});
+
+test('settings refuse rates at which the deductions cannot be passed on', async () => {
+  const s = await shop();
+  const saved = await saveSnappPaySettings({ ...CUSTOMER_PAYS, enabled: true, commissionRate: 95, commissionVatRate: 10, settlementAccountId: s.saman.id });
+  assert.equal(saved.success, false);
+  const storeBears = await saveSnappPaySettings({ ...STORE_BEARS, enabled: true, commissionRate: 95, commissionVatRate: 10, settlementAccountId: s.saman.id });
+  assert.equal(storeBears.success, true, storeBears.message);
 });

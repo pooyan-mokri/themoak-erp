@@ -540,11 +540,15 @@ model SnappPaySale {
   trackingCode        String?
   /// The share of the order's price paid with Snapp Pay, before VAT (Toman); returns lower it.
   baseAmount          Decimal
+  /// Snapp Pay's deductions passed on to the customer, before VAT (Toman): what the store
+  /// adds to baseAmount so that, after the deductions and the VAT, it keeps baseAmount.
+  /// 0 when the store bears them (and on sales before this existed). Returns lower it.
+  feeAmount           Decimal             @default(0)
   vatRate             Decimal
-  /// VAT on baseAmount, charged to the customer on top and owed to the tax office.
+  /// VAT on baseAmount + feeAmount, charged to the customer on top and owed to the tax office.
   vatAmount           Decimal
   commissionRate      Decimal
-  /// Snapp Pay's commission on what it charged the customer (base + VAT).
+  /// Snapp Pay's commission on what it charged the customer (base + fee + VAT).
   commissionAmount    Decimal
   commissionVatRate   Decimal
   /// VAT Snapp Pay charges on its commission: an input VAT credit.

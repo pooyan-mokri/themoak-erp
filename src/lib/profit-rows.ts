@@ -131,6 +131,13 @@ export function isPartnerCommission(row: ProfitRow): boolean {
  * back as an INCOME row of the same category.
  */
 export const SNAPPPAY_COMMISSION_CATEGORY = 'کمیسیون اسنپ‌پی';
+/**
+ * Snapp Pay's deductions passed on to the customer on a Snapp Pay sale
+ * (src/lib/snapppay.ts): revenue, as part of what the customer paid for the
+ * goods (INCOME). A refund's share comes back as an EXPENSE row of the same
+ * category, which lowers revenue rather than counting as an expense.
+ */
+export const SNAPPPAY_FEE_INCOME_CATEGORY = 'کارمزد اسنپ‌پی دریافتی از مشتری';
 /** What a Snapp Pay deposit came in short of (EXPENSE) or over (INCOME) the sales it paid. */
 export const SNAPPPAY_SETTLEMENT_DIFF_CATEGORY = 'مغایرت تسویه اسنپ‌پی';
 /** Expenses whose INCOME rows lower them (profitEntry). */
@@ -211,6 +218,10 @@ export function profitEntry(row: ProfitRow): { line: 'revenue' | 'cogs' | 'expen
   // expected, lowers that expense rather than counting as sales revenue.
   if (line === 'revenue' && SNAPPPAY_EXPENSE_CATEGORIES.includes(row.category ?? '')) {
     return { line: 'expense', category: row.category as string, amount: -profitAmount(row) };
+  }
+  // The fee passed on to a Snapp Pay customer, given back on a refund, lowers that revenue.
+  if (line === 'expense' && row.category === SNAPPPAY_FEE_INCOME_CATEGORY) {
+    return { line: 'revenue', category: row.category, amount: -profitAmount(row) };
   }
   return line && { line, category: row.category || 'سایر', amount: profitAmount(row) };
 }

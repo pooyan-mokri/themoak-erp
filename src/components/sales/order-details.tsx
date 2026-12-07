@@ -114,6 +114,9 @@ type OrderWithDetails = {
   /** The share paid with Snapp Pay installments (src/lib/snapppay.ts). */
   snappPay?: {
     trackingCode: string | null;
+    baseAmount: number;
+    feeAmount: number;
+    vatRate: number;
     chargedAmount: number;
     vatAmount: number;
     commissionAmount: number;
@@ -455,7 +458,23 @@ export function OrderDetails({ order, accounts, warehouses, returns = [], exchan
                     {order.snappPay.trackingCode ? ` · کد پیگیری ${order.snappPay.trackingCode}` : ''}
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-muted-foreground">پرداخت مشتری به اسنپ‌پی (با مالیات):</span>
+                    <span className="text-muted-foreground">سهم اسنپ‌پی از مبلغ کالا:</span>
+                    <span className="tabular-nums">{order.snappPay.baseAmount.toLocaleString('fa-IR')}</span>
+                  </div>
+                  {order.snappPay.feeAmount > 0 && (
+                    <div className="flex justify-between">
+                      <span className="text-muted-foreground">+ کارمزد اسنپ‌پی (به عهدهٔ مشتری):</span>
+                      <span className="tabular-nums">{order.snappPay.feeAmount.toLocaleString('fa-IR')}</span>
+                    </div>
+                  )}
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">
+                      + مالیات بر ارزش افزوده {order.snappPay.vatRate.toLocaleString('fa-IR')}٪ (سهم سامانهٔ مودیان):
+                    </span>
+                    <span className="tabular-nums">{order.snappPay.vatAmount.toLocaleString('fa-IR')}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-muted-foreground">پرداخت مشتری به اسنپ‌پی:</span>
                     <span className="tabular-nums">{order.snappPay.chargedAmount.toLocaleString('fa-IR')}</span>
                   </div>
                   <div className="flex justify-between">

@@ -6,6 +6,7 @@ import {
   INPUT_VAT_CATEGORY,
   SALES_VAT_CATEGORY,
   SNAPPPAY_COMMISSION_CATEGORY,
+  SNAPPPAY_FEE_INCOME_CATEGORY,
 } from '@/lib/profit-rows';
 
 /**
@@ -17,19 +18,28 @@ import {
  * with Snapp Pay is paid in full for the customer, and the money is owed by
  * Snapp Pay until its deposit comes in.
  *
- * Amounts, for the share of the price paid with Snapp Pay («base»):
- *  - VAT on top (vatRate, 10%): the customer pays base + VAT through Snapp
- *    Pay; the invoice shows it; it is owed to the tax office.
- *  - Snapp Pay's commission (commissionRate, 11%) on what it charged, base + VAT.
- *  - VAT on the commission (commissionVatRate, 10%): Snapp Pay charges it; it
- *    is an input VAT credit for us.
- *  - net = base + VAT − commission − its VAT: what Snapp Pay deposits.
- *  For 10,000,000: VAT 1,000,000, charged 11,000,000, commission 1,210,000,
- *  its VAT 121,000, net 9,669,000.
+ * Snapp Pay deducts its commission (commissionRate, 11%) and the VAT on it
+ * (commissionVatRate, 10% of the commission) from all it charged: 12.1% at
+ * the defaults. Amounts, for the share of the price paid with Snapp Pay
+ * («base», src/lib/snapppay-amounts.ts):
+ *  - fee: those deductions passed on to the customer (customerPaysFee), so
+ *    that the store keeps the base: base + fee is the price of the goods to
+ *    the Snapp Pay customer. 0 when the store bears them.
+ *  - VAT on top of base + fee (vatRate, 10%): owed to the tax office
+ *    (سامانه مودیان); the invoice shows it.
+ *  - charged = base + fee + VAT: what the customer pays through Snapp Pay and
+ *    what the cashier enters in Snapp Pay.
+ *  - commission and its VAT on charged; the commission's VAT is an input VAT
+ *    credit for us.
+ *  - net = charged − commission − its VAT: what Snapp Pay deposits.
+ *  For 28,000,000 with the fee passed on: fee 4,298,997, VAT 3,229,900,
+ *  charged 35,528,897, commission 3,908,179, its VAT 390,818, net
+ *  31,229,900, which less the VAT owed is the 28,000,000.
  *
- * In the books, at the sale, four rows on the Snapp Pay account (type
+ * In the books, at the sale, five rows on the Snapp Pay account (type
  * SNAPPPAY, «طلب از اسنپ‌پی»), all carrying the order: the sale's base as an
- * INCOME 'Sales' row (the customer's payment, as a till payment is), the VAT
+ * INCOME 'Sales' row (the customer's payment, as a till payment is), the fee
+ * (INCOME, revenue, but not a payment toward the order's price), the VAT
  * (INCOME, not revenue), the commission (EXPENSE) and its VAT (EXPENSE, not an
  * expense). The account's balance is then what Snapp Pay owes us. Its monthly
  * deposit is a transfer from that account to the bank (src/actions/snapppay.ts).
@@ -92,14 +102,15 @@ export async function ensureSnappPayAccount(tx: any): Promise<string> {
 
 /** The categories of the rows a Snapp Pay sale books besides the customer's payment. */
 export const SNAPPPAY_FEE_CATEGORIES: readonly string[] = [
+  SNAPPPAY_FEE_INCOME_CATEGORY,
   SALES_VAT_CATEGORY,
   SNAPPPAY_COMMISSION_CATEGORY,
   INPUT_VAT_CATEGORY,
 ];
 
 /**
- * True for a row a Snapp Pay sale booked besides the payment: VAT, commission
- * and its VAT. They are not the customer's payment, so they do not count
+ * True for a row a Snapp Pay sale booked besides the payment: the fee passed
+ * on, VAT, commission and its VAT. They are not the customer's payment, so they do not count
  * toward what the order says was paid, but a cancel removes them with it.
  */
 export function isSnappPayFeeRow(row: { category?: string | null; account?: { type?: string | null } | null }): boolean {
@@ -176,6 +187,7 @@ export async function bookSnappPaySale(
     accountId,
     [
       { type: 'INCOME', amount: amounts.base, category: 'Sales', description: `فروش اقساطی اسنپ‌پی - ${ref}${input.customerName ? ` - ${input.customerName}` : ''}` },
+      { type: 'INCOME', amount: amounts.fee, category: SNAPPPAY_FEE_INCOME_CATEGORY, description: `کارمزد اسنپ‌پی دریافتی از مشتری - ${ref}` },
       { type: 'INCOME', amount: amounts.vat, category: SALES_VAT_CATEGORY, description: `مالیات بر ارزش افزوده فروش اسنپ‌پی - ${ref}` },
       { type: 'EXPENSE', amount: amounts.commission, category: SNAPPPAY_COMMISSION_CATEGORY, description: `کمیسیون اسنپ‌پی - ${ref}` },
       { type: 'EXPENSE', amount: amounts.commissionVat, category: INPUT_VAT_CATEGORY, description: `مالیات بر ارزش افزوده کمیسیون اسنپ‌پی - ${ref}` },
@@ -187,6 +199,7 @@ export async function bookSnappPaySale(
       orderId: order.id,
       trackingCode: input.trackingCode || null,
       baseAmount: amounts.base,
+      feeAmount: amounts.fee,
       vatRate: settings.vatRate,
       vatAmount: amounts.vat,
       commissionRate: settings.commissionRate,
@@ -203,8 +216,8 @@ export async function bookSnappPaySale(
 /**
  * A return's refund on a Snapp Pay order: up to what is left of the Snapp Pay
  * share comes off the Snapp Pay account (Snapp Pay refunds the customer and
- * takes it off its deposit), with that share's VAT, commission and commission
- * VAT. Returns how much of `refund` it took; the rest is refunded as usual.
+ * takes it off its deposit), with that share's fee, VAT, commission and
+ * commission VAT. Returns how much of `refund` it took; the rest is refunded as usual.
  */
 export async function refundSnappPayShare(
   tx: any,
@@ -217,6 +230,7 @@ export async function refundSnappPayShare(
   if (!(base > 0)) return 0;
   // The share's VAT and fees in proportion, the whole of what is left on the last refund.
   const share = (stored: unknown) => (base >= left ? Number(stored) : Math.round((Number(stored) * base) / left));
+  const fee = share(sale.feeAmount ?? 0);
   const vat = share(sale.vatAmount);
   const commission = share(sale.commissionAmount);
   const commissionVat = share(sale.commissionVatAmount);
@@ -227,6 +241,7 @@ export async function refundSnappPayShare(
     accountId,
     [
       { type: 'EXPENSE', amount: base, category: 'Return', description: `مرجوعی فروش اسنپ‌پی - ${ref}` },
+      { type: 'EXPENSE', amount: fee, category: SNAPPPAY_FEE_INCOME_CATEGORY, description: `برگشت کارمزد اسنپ‌پی دریافتی از مشتری - ${ref}` },
       { type: 'EXPENSE', amount: vat, category: SALES_VAT_CATEGORY, description: `برگشت مالیات بر ارزش افزوده فروش اسنپ‌پی - ${ref}` },
       { type: 'INCOME', amount: commission, category: SNAPPPAY_COMMISSION_CATEGORY, description: `برگشت کمیسیون اسنپ‌پی - ${ref}` },
       { type: 'INCOME', amount: commissionVat, category: INPUT_VAT_CATEGORY, description: `برگشت مالیات بر ارزش افزوده کمیسیون اسنپ‌پی - ${ref}` },
@@ -237,6 +252,7 @@ export async function refundSnappPayShare(
     where: { id: sale.id },
     data: {
       baseAmount: { decrement: base },
+      feeAmount: { decrement: fee },
       vatAmount: { decrement: vat },
       commissionAmount: { decrement: commission },
       commissionVatAmount: { decrement: commissionVat },
@@ -262,19 +278,22 @@ export async function snappPayNetByOrder(client: any, orderIds: string[]): Promi
 /** A SnappPaySale as plain numbers, for a page or the invoice. */
 export function snappPayView(sale: any) {
   const base = Number(sale.baseAmount);
+  const fee = Number(sale.feeAmount ?? 0);
   const vat = Number(sale.vatAmount);
   const commission = Number(sale.commissionAmount);
   const commissionVat = Number(sale.commissionVatAmount);
   return {
     trackingCode: sale.trackingCode ?? null,
     baseAmount: base,
+    /** Snapp Pay's deductions the customer paid on top of the price, before VAT. */
+    feeAmount: fee,
     vatRate: Number(sale.vatRate),
     vatAmount: vat,
-    chargedAmount: base + vat,
+    chargedAmount: base + fee + vat,
     commissionRate: Number(sale.commissionRate),
     commissionAmount: commission,
     commissionVatAmount: commissionVat,
-    netAmount: base + vat - commission - commissionVat,
+    netAmount: base + fee + vat - commission - commissionVat,
     installments: sale.installments as number,
     expectedPayoutDate: sale.expectedPayoutDate as Date,
     settledAt: (sale.settlement?.date as Date | undefined) ?? null,

@@ -77,7 +77,7 @@ export function InvoiceTable({ bill }: { bill: InvoiceBill }) {
               {row.label}:
             </td>
             <td className={`text-left ${pad}${tone}`}>
-              {row.deduction ? '-' : ''}
+              {row.deduction ? '-' : row.key === 'vat' || row.key === 'snappFee' ? '+' : ''}
               {toman(row.amount)} تومان
             </td>
           </tr>
@@ -150,7 +150,23 @@ export function InvoiceDocument({
             </h4>
             <div className="grid grid-cols-2 gap-2 text-sm">
               <p>
-                <span className="text-gray-500 ml-2">مبلغ پرداختی با اسنپ‌پی (با مالیات):</span>
+                <span className="text-gray-500 ml-2">سهم اسنپ‌پی از مبلغ کالا:</span>
+                {toman(data.snappPay.baseAmount)} تومان
+              </p>
+              {data.snappPay.feeAmount > 0 && (
+                <p>
+                  <span className="text-gray-500 ml-2">+ کارمزد خرید اقساطی:</span>
+                  {toman(data.snappPay.feeAmount)} تومان
+                </p>
+              )}
+              <p>
+                <span className="text-gray-500 ml-2">
+                  + مالیات بر ارزش افزوده {data.snappPay.vatRate.toLocaleString('fa-IR')}٪:
+                </span>
+                {toman(data.snappPay.vatAmount)} تومان
+              </p>
+              <p className="font-bold">
+                <span className="text-gray-500 font-normal ml-2">مبلغ پرداختی با اسنپ‌پی:</span>
                 {toman(data.snappPay.chargedAmount)} تومان
               </p>
               {data.snappPay.trackingCode && (

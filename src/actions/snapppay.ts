@@ -13,6 +13,7 @@ import { DUPLICATE_REQUEST_MESSAGE, isDuplicateRequest, readRequestId } from '@/
 import { INVALID_RECEIPT_MESSAGE, readReceiptRef } from '@/lib/receipt-ref';
 import { readEntryDate } from '@/lib/entry-date';
 import { SNAPPPAY_SETTLEMENT_DIFF_CATEGORY } from '@/lib/profit-rows';
+import { snappPayFeeDivisor } from '@/lib/snapppay-amounts';
 import {
   SNAPPPAY_ACCOUNT_TYPE,
   SNAPPPAY_SETTINGS_KEY,
@@ -69,6 +70,9 @@ export async function saveSnappPaySettings(input: SnappPaySettings): Promise<Res
   ] as const) {
     if (Number(typed[key]) !== settings[key]) return { success: false, message: `${label} نامعتبر است.` };
   }
+  if (settings.customerPaysFee && !(snappPayFeeDivisor(settings) > 0)) {
+    return { success: false, message: 'با این درصدها نمی‌توان کارمزد را به مشتری منتقل کرد؛ درصدها را بررسی کنید.' };
+  }
   if (settings.settlementAccountId) {
     const account = await prisma.account.findUnique({ where: { id: settings.settlementAccountId } });
     if (!account || account.type !== 'BANK' || account.currency !== 'TOMAN') {
@@ -86,7 +90,7 @@ export async function saveSnappPaySettings(input: SnappPaySettings): Promise<Res
   await logActivity(
     session?.user?.id,
     'UPDATE_SNAPPPAY_SETTINGS',
-    `تنظیمات اسنپ‌پی: ${settings.enabled ? 'فعال' : 'غیرفعال'}، کمیسیون ${settings.commissionRate}٪، مالیات ${settings.vatRate}٪، واریز روز ${settings.settlementDay} ماه بعد`,
+    `تنظیمات اسنپ‌پی: ${settings.enabled ? 'فعال' : 'غیرفعال'}، کمیسیون ${settings.commissionRate}٪، مالیات ${settings.vatRate}٪، واریز روز ${settings.settlementDay} ماه بعد، کارمزد به عهدهٔ ${settings.customerPaysFee ? 'مشتری' : 'فروشگاه'}`,
   );
   revalidatePath('/dashboard/settings/snapppay');
   revalidatePath('/dashboard/sales/pos');
@@ -456,6 +460,7 @@ export type SnappPayVatRow = {
   customerPhone: string | null;
   customerTaxId: string | null;
   trackingCode: string | null;
+  /** The invoice's price before VAT: the Snapp Pay share and the fee passed on with it. */
   base: number;
   vatRate: number;
   vat: number;
@@ -492,7 +497,7 @@ export async function getSnappPayVatReport(month?: string): Promise<SnappPayVatR
         customerPhone: sale.order.customer?.phone ?? null,
         customerTaxId: sale.order.customer?.taxId ?? null,
         trackingCode: view.trackingCode,
-        base: view.baseAmount,
+        base: view.baseAmount + view.feeAmount,
         vatRate: view.vatRate,
         vat: view.vatAmount,
         charged: view.chargedAmount,
