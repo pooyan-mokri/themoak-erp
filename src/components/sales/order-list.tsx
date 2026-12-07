@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import * as XLSX from 'xlsx';
 import { toast } from 'sonner';
-import { ArrowDown, ArrowUp, Check, Download, Plus, Search, SlidersHorizontal, Wallet, X, XCircle } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Download, Plus, Search, SlidersHorizontal, Tag, Wallet, X, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -15,7 +15,7 @@ import { PageHeader } from '@/components/layout/page-header';
 import { KpiCard } from '@/components/dashboard/kpi-card';
 import { formatJalaliDate, formatJalaliDateTime } from '@/lib/date-utils';
 import { cn } from '@/lib/utils';
-import { filterOrders, orderExportRow, orderFinalAmount, orderRemaining } from '@/lib/order-list';
+import { filterOrders, orderExportRow, orderFinalAmount, orderMatchesSearch, orderRemaining, orderTagCounts } from '@/lib/order-list';
 import { orderTotals } from '@/lib/order-balance';
 import { PaymentDialog } from './payment-dialog';
 import { cancelOrder, getCancelOrderPreview } from '@/actions/sales';
@@ -141,6 +141,7 @@ export function OrderList({ orders, canManage = false }: OrderListProps) {
   const [filterMinAmount, setFilterMinAmount] = useState('');
   const [filterMaxAmount, setFilterMaxAmount] = useState('');
   const [filterWarehouse, setFilterWarehouse] = useState('all');
+  const [filterTags, setFilterTags] = useState<string[]>([]);
   const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' }>({ key: 'createdAt', dir: 'desc' });
   const [page, setPage] = useState(0);
 
@@ -155,9 +156,15 @@ export function OrderList({ orders, canManage = false }: OrderListProps) {
     orders.forEach((o) => o.items.forEach((item) => item.warehouse && map.set(item.warehouse.id, item.warehouse.name)));
     return Array.from(map.entries()).map(([id, name]) => ({ id, name }));
   }, [orders]);
+  const tagCounts = useMemo(() => orderTagCounts(orders), [orders]);
+  const toggleTag = (tag: string) =>
+    setFilterTags((current) => (current.includes(tag) ? current.filter((t) => t !== tag) : [...current, tag]));
 
-  const hasActiveFilters = !!(filterFromDate || filterToDate || filterMinAmount || filterMaxAmount || filterWarehouse !== 'all');
+  const hasActiveFilters = !!(
+    filterFromDate || filterToDate || filterMinAmount || filterMaxAmount || filterWarehouse !== 'all' || filterTags.length > 0
+  );
   const resetFilters = () => {
+    setFilterTags([]);
     setFilterFromDate(undefined);
     setFilterToDate(undefined);
     setFilterMinAmount('');
@@ -167,7 +174,6 @@ export function OrderList({ orders, canManage = false }: OrderListProps) {
 
   const currentView = VIEWS.find((v) => v.id === view) ?? VIEWS[0];
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
     // The advanced filters as the list's shared rule has them (src/lib/order-list.ts), then the view and the search.
     const list = filterOrders(orders, {
       from: filterFromDate,
@@ -175,11 +181,8 @@ export function OrderList({ orders, canManage = false }: OrderListProps) {
       minAmount: filterMinAmount,
       maxAmount: filterMaxAmount,
       warehouse: filterWarehouse,
-    }).filter((o) => {
-      if (!currentView.match(o)) return false;
-      if (q && !String(o.number).includes(q) && !(o.customer?.name ?? 'مشتری عمومی').toLowerCase().includes(q)) return false;
-      return true;
-    });
+      tags: filterTags,
+    }).filter((o) => currentView.match(o) && orderMatchesSearch(o, query));
     const value = (o: OrderWithDetails): number | string =>
       sort.key === 'number' ? o.number
       : sort.key === 'createdAt' ? new Date(o.createdAt).getTime()
@@ -188,14 +191,14 @@ export function OrderList({ orders, canManage = false }: OrderListProps) {
       : remainingOf(o);
     const dir = sort.dir === 'asc' ? 1 : -1;
     return [...list].sort((a, b) => (value(a) > value(b) ? 1 : value(a) < value(b) ? -1 : 0) * dir);
-  }, [orders, currentView, query, filterFromDate, filterToDate, filterMinAmount, filterMaxAmount, filterWarehouse, sort]);
+  }, [orders, currentView, query, filterFromDate, filterToDate, filterMinAmount, filterMaxAmount, filterWarehouse, filterTags, sort]);
 
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const pageRows = filtered.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE);
   useEffect(() => {
     setPage(0);
     setCursor(0);
-  }, [view, query, filterFromDate, filterToDate, filterMinAmount, filterMaxAmount, filterWarehouse, sort]);
+  }, [view, query, filterFromDate, filterToDate, filterMinAmount, filterMaxAmount, filterWarehouse, filterTags, sort]);
 
   // Figures for what is on screen: never cancelled money.
   const live = filtered.filter((o) => o.status !== 'CANCELLED');
@@ -369,7 +372,7 @@ export function OrderList({ orders, canManage = false }: OrderListProps) {
         <div className="flex-1" />
         <div className="relative w-full sm:w-64">
           <Search className="pointer-events-none absolute start-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="شماره سفارش یا مشتری" className="ps-8" />
+          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="شماره سفارش، مشتری یا تگ" className="ps-8" />
         </div>
         <Button variant={showFilters || hasActiveFilters ? 'secondary' : 'outline'} onClick={() => setShowFilters((v) => !v)}>
           <SlidersHorizontal className="h-4 w-4" />
@@ -405,6 +408,32 @@ export function OrderList({ orders, canManage = false }: OrderListProps) {
                   ))}
                 </SelectContent>
               </Select>
+            </div>
+          )}
+          {tagCounts.length > 0 && (
+            <div className="space-y-1.5 sm:col-span-2 lg:col-span-5">
+              <Label className="text-xs text-muted-foreground">تگ‌ها {filterTags.length > 1 && '(سفارش‌هایی که همه تگ‌های انتخاب‌شده را دارند)'}</Label>
+              <div className="flex flex-wrap gap-1.5">
+                {tagCounts.map(({ tag, count }) => {
+                  const on = filterTags.includes(tag);
+                  return (
+                    <button
+                      key={tag}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={() => toggleTag(tag)}
+                      className={cn(
+                        'inline-flex h-7 items-center gap-1 rounded-full border px-2.5 text-[12px] transition-colors duration-150',
+                        on ? 'border-brand bg-brand-soft text-brand' : 'bg-card hover:border-foreground/40',
+                      )}
+                    >
+                      {on ? <Check className="h-3 w-3" /> : <Tag className="h-3 w-3 text-muted-foreground" />}
+                      {tag}
+                      <span className="font-mono text-[10.5px] opacity-70">{fa(count)}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
           {hasActiveFilters && (
@@ -518,7 +547,18 @@ export function OrderList({ orders, canManage = false }: OrderListProps) {
                       <td className="whitespace-nowrap px-3 font-mono text-[12px] text-muted-foreground">
                         {formatJalaliDate(order.createdAt, 'jMM/jDD HH:mm')}
                       </td>
-                      <td className="max-w-[180px] truncate px-3">{order.customer?.name || 'مشتری عمومی'}</td>
+                      <td className="max-w-[220px] px-3">
+                        <div className="truncate">{order.customer?.name || 'مشتری عمومی'}</div>
+                        {(order.tags?.length ?? 0) > 0 && (
+                          <div className="mt-0.5 flex gap-1 overflow-hidden">
+                            {order.tags!.slice(0, 3).map((tag) => (
+                              <span key={tag} className="truncate rounded-full bg-secondary px-1.5 text-[10.5px] text-muted-foreground">
+                                {tag}
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </td>
                       {!peek && (
                         <td className="hidden px-3 text-[12.5px] text-muted-foreground xl:table-cell">
                           {fa(unitsOf(order))} قلم
@@ -588,9 +628,19 @@ export function OrderList({ orders, canManage = false }: OrderListProps) {
                 {peek.siteReference ? 'سایت' : 'فروشگاه'}
               </span>
               {(peek.tags ?? []).map((tag) => (
-                <span key={tag} className="rounded-full border px-2 py-0.5 text-[11.5px]">
+                <button
+                  key={tag}
+                  type="button"
+                  title="سفارش‌های با این تگ"
+                  onClick={() => {
+                    setFilterTags((current) => (current.includes(tag) ? current : [...current, tag]));
+                    setShowFilters(true);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11.5px] hover:border-brand hover:text-brand"
+                >
+                  <Tag className="h-3 w-3" />
                   {tag}
-                </span>
+                </button>
               ))}
             </div>
             <div className="divide-y rounded-md border">

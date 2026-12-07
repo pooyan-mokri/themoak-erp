@@ -26,13 +26,24 @@ interface Employee {
   salary: number;
 }
 
+/** A salary advance still waiting for a payslip (src/actions/salary-advance.ts). */
+export interface PendingAdvance {
+  id: string;
+  amount: number;
+  periodMonth: number;
+  periodYear: number;
+  employee: { id: string };
+}
+
 interface PayrollFormProps {
   employees: Employee[];
+  /** Open salary advances: those of the chosen employee, for this period or before, come off the net pay. */
+  openAdvances?: PendingAdvance[];
   onSuccess?: () => void;
 }
 
 /** A new payslip: employee, month and year, base pay, bonus and deductions. Shown in a dialog. */
-export function PayrollForm({ employees, onSuccess }: PayrollFormProps) {
+export function PayrollForm({ employees, openAdvances = [], onSuccess }: PayrollFormProps) {
   const [state, dispatch] = useFormState(createPayroll, initialState);
   const [selectedEmployeeId, setSelectedEmployeeId] = useState<string>('');
   const [amount, setAmount] = useState<string>('');
@@ -77,11 +88,28 @@ export function PayrollForm({ employees, onSuccess }: PayrollFormProps) {
   const amountNum = Number(toLatinDigits(amount)) || 0;
   const bonusesNum = Number(toLatinDigits(bonuses)) || 0;
   const deductionsNum = Number(toLatinDigits(deductions)) || 0;
-  const netAmount = amountNum + bonusesNum - deductionsNum;
 
   // The current Jalali month and year. (Reading them from Intl's fa-IR parts gave Persian
   // digits that parseInt cannot read, so the form always opened on month 1 of 1403.)
   const { year: currentYear, month: currentMonth } = jalaliYearMonth(new Date());
+  const [periodMonth, setPeriodMonth] = useState(currentMonth.toString());
+  const [periodYear, setPeriodYear] = useState(currentYear.toString());
+
+  // The advances the server will take off, as createPayroll picks them: this
+  // employee's, of this period or before, oldest first, as many as fit.
+  const earned = amountNum + bonusesNum - deductionsNum;
+  const month = Number(periodMonth);
+  const year = Number(toLatinDigits(periodYear));
+  let advancesTaken = 0;
+  let advancesLeft = 0;
+  openAdvances
+    .filter((a) => a.employee.id === selectedEmployeeId && (a.periodYear < year || (a.periodYear === year && a.periodMonth <= month)))
+    .sort((a, b) => a.periodYear - b.periodYear || a.periodMonth - b.periodMonth)
+    .forEach((a) => {
+      if (advancesTaken + a.amount <= earned + 0.01) advancesTaken += a.amount;
+      else advancesLeft += 1;
+    });
+  const netAmount = earned - advancesTaken;
 
   const errors = state.errors as Record<string, string[] | undefined> | undefined;
   const FieldError = ({ name }: { name: string }) =>
@@ -109,7 +137,7 @@ export function PayrollForm({ employees, onSuccess }: PayrollFormProps) {
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor="periodMonth">ماه *</Label>
-          <Select name="periodMonth" required defaultValue={currentMonth.toString()}>
+          <Select name="periodMonth" required value={periodMonth} onValueChange={setPeriodMonth}>
             <SelectTrigger id="periodMonth">
               <SelectValue placeholder="انتخاب ماه" />
             </SelectTrigger>
@@ -134,7 +162,8 @@ export function PayrollForm({ employees, onSuccess }: PayrollFormProps) {
             placeholder="1403"
             required
             className="tabular-nums"
-            defaultValue={currentYear.toString()}
+            value={periodYear}
+            onChange={(e) => setPeriodYear(e.target.value)}
           />
           <FieldError name="periodYear" />
         </div>
@@ -195,9 +224,22 @@ export function PayrollForm({ employees, onSuccess }: PayrollFormProps) {
       </div>
 
       {amount && (
-        <div className="flex items-center justify-between rounded-md bg-secondary px-3 py-2.5">
-          <span className="text-[13px] text-muted-foreground">خالص قابل پرداخت</span>
-          <span className="text-[15px] font-medium tabular-nums">{netAmount.toLocaleString('fa-IR')} تومان</span>
+        <div className="space-y-1 rounded-md bg-secondary px-3 py-2.5">
+          {advancesTaken > 0 && (
+            <div className="flex items-center justify-between text-[13px] text-muted-foreground">
+              <span>مساعده‌هایی که کسر می‌شود</span>
+              <span className="tabular-nums">{advancesTaken.toLocaleString('fa-IR')} تومان</span>
+            </div>
+          )}
+          <div className="flex items-center justify-between">
+            <span className="text-[13px] text-muted-foreground">خالص قابل پرداخت</span>
+            <span className="text-[15px] font-medium tabular-nums">{netAmount.toLocaleString('fa-IR')} تومان</span>
+          </div>
+          {advancesLeft > 0 && (
+            <p className="text-xs text-muted-foreground">
+              {advancesLeft.toLocaleString('fa-IR')} مساعده دیگر در این فیش جا نمی‌شود و از فیش بعدی کسر می‌شود.
+            </p>
+          )}
         </div>
       )}
 

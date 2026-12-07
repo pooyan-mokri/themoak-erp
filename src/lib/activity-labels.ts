@@ -27,6 +27,7 @@ export const ACTIVITY_LABELS: Record<string, string> = {
   REMOVE_RECEIPT: 'حذف رسید',
   SETTLE_OUTSIDE: 'تسویهٔ فاکتور امانی بیرون از سیستم',
   UPDATE_PAYROLL: 'ویرایش فیش حقوقی',
+  CANCEL_SALARY_ADVANCE: 'لغو مساعده',
   // Claude's ERP connector, with a person's own key (src/lib/erp-api-personal.ts).
   API_KEY_CREATED: 'ساخت کلید کلاد',
   API_KEY_REVOKED: 'باطل کردن کلید کلاد',

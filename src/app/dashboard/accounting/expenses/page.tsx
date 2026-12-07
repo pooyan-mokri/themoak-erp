@@ -32,6 +32,7 @@ async function getExpenses(range: Range) {
           OR: [
             { purchasePayment: { isNot: null } },
             { PayrollPayment: { isNot: null } },
+            { SalaryAdvance: { isNot: null } },
             { LoanPayment: { isNot: null } },
             { ShareholderWithdrawal: { isNot: null } },
           ]

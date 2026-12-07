@@ -64,6 +64,7 @@ export const HUB_TILES: HubTile[] = [
   { href: '/dashboard/accounting/shareholders', eyebrow: 'صاحبان سهام', title: 'مدیریت سهامداران', subtitle: 'تعریف صاحبان سهام و واریز سرمایه', icon: Users, group: 'books' },
   { href: '/dashboard/accounting/employees', eyebrow: 'کارمندان', title: 'مدیریت کارمندان', subtitle: 'تعریف و مدیریت اطلاعات کارمندان', icon: UserCircle, group: 'people' },
   { href: '/dashboard/accounting/payroll', eyebrow: 'حقوق و دستمزد', title: 'مدیریت حقوق', subtitle: 'ثبت فیش حقوقی و پرداخت حقوق', icon: Wallet, group: 'people' },
+  { href: '/dashboard/accounting/advances', eyebrow: 'مساعده', title: 'مساعده کارمندان', subtitle: 'پیش‌پرداخت حقوق که از فیش ماه کسر می‌شود', icon: HandCoins, group: 'people' },
   { href: '/dashboard/accounting/loans', eyebrow: 'قرض‌ها', title: 'مدیریت قرض‌ها', subtitle: 'ثبت و مدیریت قرض‌های کارمندان', icon: HandCoins, group: 'people' },
   { href: '/dashboard/accounting/employee-debts', eyebrow: 'حساب‌های پرداختنی', title: 'بدهی کارمندان', subtitle: 'مشاهده و بازپرداخت بدهی کارمندان', icon: TrendingDown, group: 'people' },
 ];

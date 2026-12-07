@@ -586,6 +586,7 @@ const SYSTEM_OWNED_RELATIONS = {
   arrivalCosts: { select: { id: true } },
   LoanPayment: { select: { id: true } },
   PayrollPayment: { select: { id: true } },
+  SalaryAdvance: { select: { id: true } },
   ShareholderWithdrawal: { select: { id: true } },
   siteRefund: { select: { id: true } },
   account: { select: { type: true } },
@@ -617,6 +618,8 @@ function systemOwnerOf(expense: any): string | null {
   if (expense.arrivalCosts?.length) return 'هزینه‌های ورود کالا';
   if (expense.LoanPayment) return 'پرداخت وام';
   if (expense.PayrollPayment) return 'پرداخت حقوق';
+  // The advance's record, and the payslip that takes it off, would stay as they were.
+  if (expense.SalaryAdvance) return 'مساعده';
   if (expense.ShareholderWithdrawal) return 'برداشت سهامدار';
   // Named by its source: a POS, consignment or website sale, a return, an exchange (src/lib/cogs.ts).
   if (expense.category === 'COGS') return cogsSourceLabel(expense.description);

@@ -16,6 +16,8 @@ interface EditablePayroll {
   amount: number;
   bonuses: number;
   deductions: number;
+  /** Salary advances (مساعده) already taken off; an edit keeps them. */
+  advances?: number;
   paidAmount: number;
   description?: string;
 }
@@ -44,7 +46,9 @@ export function PayrollEditDialog({
 
   // A Persian keyboard types ۰–۹, which Number cannot read (src/lib/digits.ts).
   const num = (value: string) => Number(toLatinDigits(value));
-  const net = (num(amount) || 0) + (num(bonuses) || 0) - (num(deductions) || 0);
+  const earned = (num(amount) || 0) + (num(bonuses) || 0) - (num(deductions) || 0);
+  const advances = payroll.advances || 0;
+  const net = earned - advances;
   const belowPaid = net < payroll.paidAmount - 0.01;
 
   const save = () =>
@@ -95,6 +99,12 @@ export function PayrollEditDialog({
             />
           </div>
           <div className="space-y-1 rounded-md bg-secondary p-3 text-[13px]">
+            {advances > 0 && (
+              <div className="flex justify-between text-muted-foreground">
+                <span>مساعده کسرشده</span>
+                <span className="tabular-nums">{fmt(advances)} تومان</span>
+              </div>
+            )}
             <div className="flex justify-between font-medium">
               <span>حقوق خالص</span>
               <span className={belowPaid ? 'tabular-nums text-danger' : 'tabular-nums'}>{fmt(net)} تومان</span>
@@ -108,7 +118,9 @@ export function PayrollEditDialog({
               <span className="tabular-nums">{fmt(Math.max(0, net - payroll.paidAmount))} تومان</span>
             </div>
             {belowPaid && (
-              <p className="rounded bg-danger-soft px-2 py-1 text-xs text-danger">حقوق خالص نمی‌تواند از مبلغی که پرداخت شده کمتر باشد.</p>
+              <p className="rounded bg-danger-soft px-2 py-1 text-xs text-danger">
+                {net < 0 ? 'حقوق خالص نمی‌تواند از مساعده‌های کسرشده کمتر باشد.' : 'حقوق خالص نمی‌تواند از مبلغی که پرداخت شده کمتر باشد.'}
+              </p>
             )}
             <p className="text-xs text-muted-foreground">
               ویرایش فیش پولی جابه‌جا نمی‌کند؛ پرداخت‌های قبلی همان می‌مانند و باقیمانده از روی مبلغ تازه حساب می‌شود.
@@ -119,7 +131,7 @@ export function PayrollEditDialog({
           <Button variant="outline" onClick={() => onOpenChange(false)}>
             انصراف
           </Button>
-          <Button onClick={save} disabled={saving || belowPaid || !(net > 0)}>
+          <Button onClick={save} disabled={saving || belowPaid || !(earned > 0)}>
             {saving ? 'در حال ذخیره...' : 'ذخیره تغییرات'}
           </Button>
         </DialogFooter>

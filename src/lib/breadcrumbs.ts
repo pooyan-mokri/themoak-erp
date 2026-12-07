@@ -58,6 +58,7 @@ export function getBreadcrumbs(pathname: string): BreadcrumbItem[] {
     'employees': 'کارمندان',
     'payroll': 'حقوق و دستمزد',
     'loans': 'وام‌ها',
+    'advances': 'مساعده',
     'currency-exchange': 'خرید و فروش ارز',
     'transfers': 'انتقال وجه',
     'deposits': 'واریزها',

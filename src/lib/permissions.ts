@@ -131,6 +131,7 @@ export const ROUTE_PERMISSIONS = {
   '/dashboard/accounting/employees': ['payroll.view'],
   '/dashboard/accounting/payroll': ['payroll.view'],
   '/dashboard/accounting/loans': ['payroll.view'],
+  '/dashboard/accounting/advances': ['payroll.view'],
   '/dashboard/accounting/employee-debts': ['payroll.view'],
   '/dashboard/accounting/reports': ['profit.view'],
   '/dashboard/accounting/shareholders/profits': ['profit.view'],
