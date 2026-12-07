@@ -21,7 +21,9 @@ export type SnappPaySettings = {
   /**
    * Whether the customer bears Snapp Pay's deductions (its commission and the
    * VAT on it): the price is raised so that the store, after them and after
-   * the VAT it owes, keeps the price (snappPayAmounts).
+   * the VAT it owes, keeps the price (snappPayAmounts). Off by default: the
+   * deductions are the store's cost of selling, and the customer pays only
+   * the price plus the VAT we owe to Moadian.
    */
   customerPaysFee: boolean;
 };
@@ -34,7 +36,7 @@ export const SNAPPPAY_DEFAULTS: SnappPaySettings = {
   settlementDay: 5,
   settlementAccountId: null,
   installments: 4,
-  customerPaysFee: true,
+  customerPaysFee: false,
 };
 
 const percent = (value: unknown, fallback: number) => {
@@ -59,7 +61,7 @@ export function readSnappPaySettings(raw: unknown): SnappPaySettings {
       typeof value.settlementAccountId === 'string' && value.settlementAccountId ? value.settlementAccountId : null,
     installments: wholeIn(value.installments, 1, 48, SNAPPPAY_DEFAULTS.installments),
     // On unless turned off: settings saved before it existed pass the fee on.
-    customerPaysFee: value.customerPaysFee !== false,
+    customerPaysFee: value.customerPaysFee === true,
   };
 }
 

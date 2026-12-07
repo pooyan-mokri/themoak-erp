@@ -14,7 +14,7 @@ import {
   saveSnappPaySettings,
   undoSnappPaySettlement,
 } from '@/actions/snapppay';
-import { SNAPPPAY_DEFAULTS, expectedPayoutDate, snappPayAmounts } from '@/lib/snapppay';
+import { SNAPPPAY_DEFAULTS, expectedPayoutDate, readSnappPaySettings, snappPayAmounts } from '@/lib/snapppay';
 import { DUPLICATE_REQUEST_MESSAGE } from '@/lib/request-id';
 import { loadInvoiceData } from '@/lib/invoice-data';
 import { assertInvariants, balanceOf, openAccount, stockIn } from './world';
@@ -25,8 +25,8 @@ const PRICE = 10_000_000;
 const COST = 4_000_000;
 // 10,000,000 + 10% VAT = 11,000,000 charged; 11% commission 1,210,000; its 10% VAT 121,000.
 const NET = 9_669_000;
-/** Most tests here are of the store bearing Snapp Pay's deductions; the customer paying them is tested below. */
-const STORE_BEARS = { ...SNAPPPAY_DEFAULTS, customerPaysFee: false };
+/** The default: the store bears Snapp Pay's deductions; the customer paying them is an option, tested below. */
+const STORE_BEARS = SNAPPPAY_DEFAULTS;
 
 beforeEach(async () => {
   beforeQuery.fn = null;
@@ -64,6 +64,17 @@ function sell(s: Shop, quantity: number, snappPayAmount: number, extra: Partial<
 }
 
 const snappAccount = () => prisma.account.findFirstOrThrow({ where: { type: 'SNAPPPAY' } });
+
+test('by default the store bears the deductions: the customer pays the price and the VAT, nothing more', () => {
+  assert.equal(SNAPPPAY_DEFAULTS.customerPaysFee, false);
+  // Settings saved before the option existed, or without it, are the store bearing them.
+  assert.equal(readSnappPaySettings({ enabled: true }).customerPaysFee, false);
+  assert.equal(readSnappPaySettings({ customerPaysFee: true }).customerPaysFee, true);
+  const a = snappPayAmounts(28_000_000, SNAPPPAY_DEFAULTS);
+  assert.equal(a.fee, 0);
+  assert.equal(a.vat, 2_800_000);
+  assert.equal(a.charged, 30_800_000);
+});
 
 test('the amounts: VAT on top, commission on what was charged, VAT on the commission', () => {
   assert.deepEqual(snappPayAmounts(PRICE, STORE_BEARS), {
@@ -310,9 +321,9 @@ test('settings: only an admin saves them, and enabling needs a Saman (bank) acco
   assert.equal((await saveSnappPaySettings({ ...SNAPPPAY_DEFAULTS, commissionRate: 150, settlementAccountId: s.saman.id })).success, false);
 });
 
-// ------------------------------------------------------------ the customer pays Snapp Pay's deductions (the default)
+// ------------------------------------------------------------ the option: the customer pays Snapp Pay's deductions
 
-const CUSTOMER_PAYS = SNAPPPAY_DEFAULTS;
+const CUSTOMER_PAYS = { ...SNAPPPAY_DEFAULTS, customerPaysFee: true };
 // 10,000,000 → 11,535,356 before VAT (fee 1,535,356), VAT 1,153,536, 12,688,892 charged;
 // commission 1,395,778 and its VAT 139,578 → Snapp Pay deposits 11,153,536 = the price + the VAT we owe.
 const FEE = 1_535_356;
