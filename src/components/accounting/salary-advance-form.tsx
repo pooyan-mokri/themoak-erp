@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { JalaliDatePicker } from '@/components/ui/jalali-date-picker';
 import { RequestIdField, useRequestId } from '@/components/ui/request-id';
+import { ReceiptUpload } from '@/components/accounting/receipt-upload';
 import { accountLabel } from '@/lib/account-label';
 import { localDateString } from '@/lib/date-utils';
 import { toLatinDigits } from '@/lib/digits';
@@ -41,6 +42,8 @@ export function SalaryAdvanceForm({ employees, accounts, advancedByPeriod, onSuc
   const [periodYear, setPeriodYear] = useState(String(year));
   const [amount, setAmount] = useState('');
   const [date, setDate] = useState('');
+  const [receiptUrl, setReceiptUrl] = useState('');
+  const [receiptType, setReceiptType] = useState('');
 
   useEffect(() => {
     if (!state.message) return;
@@ -49,6 +52,8 @@ export function SalaryAdvanceForm({ employees, accounts, advancedByPeriod, onSuc
       toast.success(state.message);
       setAmount('');
       setDate('');
+      setReceiptUrl('');
+      setReceiptType('');
       onSuccess?.();
     } else {
       toast.error(state.message);
@@ -68,6 +73,7 @@ export function SalaryAdvanceForm({ employees, accounts, advancedByPeriod, onSuc
   return (
     <form action={dispatch} className="space-y-4">
       <RequestIdField value={requestId} />
+      <input type="hidden" name="receiptUrl" value={receiptUrl} />
       <div className="space-y-1.5">
         <Label htmlFor="advance-employee">کارمند *</Label>
         <Select name="employeeId" required value={employeeId} onValueChange={setEmployeeId}>
@@ -172,6 +178,23 @@ export function SalaryAdvanceForm({ employees, accounts, advancedByPeriod, onSuc
       <div className="space-y-1.5">
         <Label htmlFor="advance-description">توضیحات</Label>
         <Textarea id="advance-description" name="description" rows={2} placeholder="توضیحات (اختیاری)..." />
+      </div>
+
+      <div className="space-y-1.5">
+        <Label>سند / رسید (اختیاری)</Label>
+        <ReceiptUpload
+          onUploadComplete={(url, type) => {
+            setReceiptUrl(url);
+            setReceiptType(type);
+          }}
+          onRemove={() => {
+            setReceiptUrl('');
+            setReceiptType('');
+          }}
+          currentUrl={receiptUrl}
+          currentType={receiptType}
+        />
+        <p className="text-xs text-muted-foreground">درخواست امضاشده، رسید واریز یا هر سند دیگر؛ عکس یا PDF.</p>
       </div>
 
       <p className="rounded-md bg-secondary px-3 py-2 text-xs text-muted-foreground">
