@@ -22,6 +22,8 @@ import { updateDealStage } from '@/actions/crm';
 import { toast } from 'sonner';
 import Link from 'next/link';
 import { cn } from '@/lib/utils';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 import { DEAL_STAGES, PILL, dealStage, fa } from './crm-labels';
 
 interface Deal {
@@ -44,6 +46,21 @@ interface DealKanbanProps {
 
 /** The five stages, LOST included; status colour only on each column's pill. */
 const STAGES = DEAL_STAGES.map((stage) => ({ ...stage, tone: dealStage(stage.id).tone }));
+
+const exportColumns: ExportColumn<Deal>[] = [
+  { header: 'عنوان', value: (d) => d.title },
+  { header: 'مشتری', value: (d) => d.customer?.name },
+  { header: 'مرحله', value: (d) => dealStage(d.stage).label },
+  { header: 'ارزش (تومان)', value: (d) => Number(d.value), kind: 'money' },
+  { header: 'احتمال (٪)', value: (d) => d.probability, kind: 'number' },
+  { header: 'تاریخ بستن مورد انتظار', value: (d) => d.expectedClose, kind: 'date' },
+];
+
+/** «خروجی» for the deals page's header: every deal, in board order (stage by stage). */
+export function DealExport({ deals }: Pick<DealKanbanProps, 'deals'>) {
+  const rows = () => DEAL_STAGES.flatMap((stage) => deals.filter((d) => d.stage === stage.id));
+  return <ExportMenu title="فرصت‌های فروش" columns={exportColumns} rows={rows} />;
+}
 
 /** A click that ends a drag leaves the card on the board; any other click opens the deal. */
 export function stopClickAfterDrag(event: { preventDefault(): void }, justDragged: boolean) {

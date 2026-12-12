@@ -13,6 +13,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useRequestId } from '@/components/ui/request-id';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 import { accountLabel } from '@/lib/account-label';
 import { formatJalaliDateTime } from '@/lib/date-utils';
 import {
@@ -89,6 +91,23 @@ export function SiteReviewList({
     }
   };
 
+  const exportColumns: ExportColumn<SiteReviewRow>[] = [
+    { header: 'سفارش', value: (r) => r.number, kind: 'number' },
+    { header: 'مرجع سایت', value: (r) => r.reference },
+    { header: 'تاریخ', value: (r) => r.issuedAt, kind: 'date' },
+    { header: 'مشتری', value: (r) => r.customerName },
+    { header: 'لغو شده', value: (r) => r.cancelled },
+    { header: 'چرا اینجاست', value: (r) => r.reasons.join(' / ') },
+    ...(canSeeAmounts
+      ? ([
+          { header: 'پرداخت طبق سایت (تومان)', value: (r) => r.amounts?.sitePaid, kind: 'money' },
+          { header: 'بازپرداخت در سایت (تومان)', value: (r) => r.amounts?.siteRefunded, kind: 'money' },
+          { header: 'نزد ERP (تومان)', value: (r) => r.amounts?.held, kind: 'money' },
+          { header: 'مانده بدهی (تومان)', value: (r) => r.amounts?.owed, kind: 'money' },
+        ] satisfies ExportColumn<SiteReviewRow>[])
+      : []),
+  ];
+
   if (rows.length === 0) {
     return (
       <div className="rounded-lg border bg-card px-4 py-10 text-center text-[13px] text-muted-foreground">
@@ -99,6 +118,9 @@ export function SiteReviewList({
 
   return (
     <>
+      <div className="flex justify-end">
+        <ExportMenu title="بررسی پول سفارش‌های سایت" columns={exportColumns} rows={rows} />
+      </div>
       <div className="overflow-hidden rounded-lg border bg-card">
           <div className="overflow-x-auto">
             <Table>

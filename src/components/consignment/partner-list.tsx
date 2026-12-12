@@ -38,12 +38,14 @@ export function PartnerList({ partners }: PartnerListProps) {
           {partner.customer?.name || partner.name.replace('انبار امانی - ', '')}
         </span>
       ),
+      exportValue: (partner) => partner.customer?.name || partner.name.replace('انبار امانی - ', ''),
     },
     {
       key: 'phone',
       label: 'شماره تماس',
       sortable: true,
       render: (partner) => partner.customer?.phone || '-',
+      exportValue: (partner) => partner.customer?.phone,
     },
     {
       key: 'channels',
@@ -57,6 +59,7 @@ export function PartnerList({ partners }: PartnerListProps) {
           <span className="text-muted-foreground text-sm">تعریف نشده</span>
         );
       },
+      exportValue: (partner) => channelSummary(partner.customer?.channels ?? []) || 'تعریف نشده',
     },
     {
       key: 'actions',
@@ -64,6 +67,7 @@ export function PartnerList({ partners }: PartnerListProps) {
       sortable: false,
       className: 'text-right',
       render: (partner) => <PartnerEditForm partner={partner} />,
+      noExport: true,
     },
   ];
 
@@ -77,6 +81,7 @@ export function PartnerList({ partners }: PartnerListProps) {
       defaultSort={{ key: 'name', direction: 'asc' }}
       pageSize={10}
       emptyMessage="هیچ همکاری یافت نشد."
+      exportTitle="همکاران امانی"
     />
   );
 }

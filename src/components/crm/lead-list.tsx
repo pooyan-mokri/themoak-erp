@@ -12,6 +12,8 @@ import { Button } from '@/components/ui/button';
 import { Eye } from 'lucide-react';
 import Link from 'next/link';
 import { cn } from '@/lib/utils';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 import { PILL, fa, leadStatus } from './crm-labels';
 
 interface Lead {
@@ -29,6 +31,23 @@ interface Lead {
 
 interface LeadListProps {
   leads: Lead[];
+}
+
+const exportColumns: ExportColumn<Lead>[] = [
+  { header: 'نام', value: (l) => l.name },
+  { header: 'شرکت', value: (l) => l.company },
+  { header: 'تلفن', value: (l) => l.phone },
+  { header: 'ایمیل', value: (l) => l.email },
+  { header: 'منبع', value: (l) => l.source },
+  { header: 'امتیاز', value: (l) => l.score, kind: 'number' },
+  { header: 'ارزش مورد انتظار (تومان)', value: (l) => (l.expectedValue ? Number(l.expectedValue) : null), kind: 'money' },
+  { header: 'وضعیت', value: (l) => leadStatus(l.status).label },
+  { header: 'تاریخ ثبت', value: (l) => l.createdAt, kind: 'date' },
+];
+
+/** «خروجی» for the leads page's header (the page itself is a server component). */
+export function LeadExport({ leads }: LeadListProps) {
+  return <ExportMenu title="سرنخ‌ها" columns={exportColumns} rows={leads} />;
 }
 
 export function LeadList({ leads }: LeadListProps) {
