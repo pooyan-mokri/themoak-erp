@@ -86,6 +86,9 @@ export function PrintOrderActions({ orderNumber, invoiceContentId }: PrintOrderA
       // @ts-ignore
       const jsPDF = window.jspdf.jsPDF;
 
+      // Wait for the web fonts, or the picture's Persian is in a fallback font.
+      await document.fonts?.ready;
+
       // Photograph a copy of the invoice laid out at one fixed width, so the
       // PDF looks the same from a phone or a wide screen. The copy leaves out
       // the buttons (data-html2canvas-ignore) and gets a little padding, so
