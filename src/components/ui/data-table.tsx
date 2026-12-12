@@ -19,6 +19,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportCell, ExportColumn } from '@/lib/list-export';
 
 export type SortConfig<T> = {
   key: keyof T;
@@ -36,6 +38,11 @@ export interface DataTableColumn<T> {
   sortable?: boolean;
   render?: (item: T) => React.ReactNode;
   className?: string;
+  /** The cell in an export; by default the item's value at `key`. */
+  exportValue?: (item: T) => ExportCell;
+  exportKind?: ExportColumn<T>['kind'];
+  /** Leave the column out of exports (actions, icons). */
+  noExport?: boolean;
 }
 
 export interface DataTableProps<T> {
@@ -53,6 +60,8 @@ export interface DataTableProps<T> {
   defaultSort?: SortConfig<T>;
   pageSize?: number;
   emptyMessage?: string;
+  /** With a title, an «خروجی» menu exports every row the search and filters leave. */
+  exportTitle?: string;
 }
 
 export function DataTable<T extends Record<string, any>>({
@@ -66,6 +75,7 @@ export function DataTable<T extends Record<string, any>>({
   defaultSort,
   pageSize = 10,
   emptyMessage = 'هیچ آیتمی یافت نشد.',
+  exportTitle,
 }: DataTableProps<T>) {
   const [searchTerm, setSearchTerm] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
@@ -249,6 +259,28 @@ export function DataTable<T extends Record<string, any>>({
       </div>
 
       {/* Results count */}
+      {exportTitle && (
+        <div className="flex justify-end -mt-2">
+          <ExportMenu
+            title={exportTitle}
+            rows={sortedData}
+            columns={columns
+              .filter((column) => !column.noExport && column.label)
+              .map((column) => ({
+                header: column.label,
+                kind: column.exportKind,
+                value: (item: T) => {
+                  if (column.exportValue) return column.exportValue(item);
+                  const value = item[column.key as keyof T] as unknown;
+                  if (value && typeof value === 'object' && !(value instanceof Date)) {
+                    return 'name' in value ? String((value as { name: unknown }).name ?? '') : '';
+                  }
+                  return value as ExportCell;
+                },
+              }))}
+          />
+        </div>
+      )}
       <div className="text-sm text-muted-foreground">
         نمایش {(paginatedData.length > 0 ? (currentPage - 1) * pageSize + 1 : 0).toLocaleString('fa-IR')} تا{' '}
         {Math.min(currentPage * pageSize, sortedData.length).toLocaleString('fa-IR')} از {sortedData.length.toLocaleString('fa-IR')} آیتم

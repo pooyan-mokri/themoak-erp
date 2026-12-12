@@ -22,6 +22,8 @@ import { CustomerForm } from '@/components/sales/customer-form';
 import { deleteCustomer } from '@/actions/customer';
 import type { CustomerOrderSummary } from '@/actions/customer';
 import { cn } from '@/lib/utils';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 import { PILL, SEGMENTS, fa } from './crm-labels';
 
 interface Customer {
@@ -33,6 +35,11 @@ interface Customer {
   totalDebt?: number;
   totalCredit?: number;
   segment?: string;
+  customerType?: string;
+  source?: string | null;
+  taxId?: string;
+  notes?: string;
+  createdAt?: Date | string;
 }
 
 interface CustomerListProps {
@@ -82,6 +89,23 @@ export function CRMCustomerList({ customers, summaries = {}, canManage = false }
   }, [customers, summaries, segment, query, sort]);
 
   useEffect(() => setPage(0), [segment, query, sort]);
+
+  // Every customer the segment and search leave, in the list's order, with all they hold.
+  const exportColumns: ExportColumn<Customer>[] = [
+    { header: 'نام', value: (c) => c.name },
+    { header: 'تلفن', value: (c) => c.phone },
+    { header: 'ایمیل', value: (c) => c.email },
+    { header: 'آدرس', value: (c) => c.address },
+    { header: 'دسته', value: (c) => c.segment },
+    { header: 'نوع', value: (c) => (c.customerType === 'BUSINESS' ? 'شرکتی' : c.customerType ? 'حقیقی' : '') },
+    { header: 'کد اقتصادی', value: (c) => c.taxId },
+    { header: 'تعداد سفارش', value: (c) => ordersOf(c), kind: 'number' },
+    { header: 'ارزش خرید (تومان)', value: (c) => valueOf(c), kind: 'money' },
+    { header: 'بدهی (تومان)', value: (c) => Math.round(c.totalDebt ?? 0), kind: 'money' },
+    { header: 'بستانکاری (تومان)', value: (c) => Math.round(c.totalCredit ?? 0), kind: 'money' },
+    { header: 'تاریخ ثبت', value: (c) => c.createdAt, kind: 'date' },
+    { header: 'یادداشت', value: (c) => c.notes },
+  ];
   const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const pageRows = rows.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE);
 
@@ -116,6 +140,12 @@ export function CRMCustomerList({ customers, summaries = {}, canManage = false }
           </button>
         ))}
         <div className="flex-1" />
+        <ExportMenu
+          title="مشتریان"
+          subtitle={[segment === 'all' ? '' : `دسته: ${segment === NONE ? 'بدون دسته' : segment}`, query.trim() ? `جستجو: ${query.trim()}` : ''].filter(Boolean).join(' — ') || undefined}
+          columns={exportColumns}
+          rows={rows}
+        />
         <div className="relative w-full sm:w-64">
           <Search className="pointer-events-none absolute start-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="نام، تلفن یا ایمیل" className="ps-8" />
