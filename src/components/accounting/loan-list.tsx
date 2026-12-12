@@ -7,6 +7,8 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { PageHeader } from '@/components/layout/page-header';
 import { KpiCard } from '@/components/dashboard/kpi-card';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 import { cn } from '@/lib/utils';
 import { formatJalaliDate } from '@/lib/date-utils';
 import { LoanForm } from './loan-form';
@@ -85,6 +87,19 @@ export function LoanList({ loans, accounts, employees = [], canManage = false }:
   const rows = loans.filter((l) => current.match(l, now));
   const peek = peekId ? loans.find((l) => l.id === peekId) ?? null : null;
 
+  const exportColumns: ExportColumn<Loan>[] = [
+    { header: 'کارمند', value: (l) => l.employee.name },
+    { header: 'مبلغ قرض (تومان)', value: (l) => l.amount, kind: 'money' },
+    { header: 'بازپرداخت‌شده (تومان)', value: (l) => paidOf(l), kind: 'money' },
+    { header: 'تعداد پرداخت', value: (l) => l.payments.length, kind: 'number' },
+    { header: 'مانده (تومان)', value: (l) => (isOpen(l) ? l.remaining : 0), kind: 'money' },
+    { header: 'نرخ بهره (٪)', value: (l) => l.interestRate, kind: 'number' },
+    { header: 'سررسید', value: (l) => l.dueDate, kind: 'date' },
+    { header: 'وضعیت', value: (l) => statusOf(l, now).label },
+    { header: 'تاریخ ثبت', value: (l) => l.createdAt, kind: 'date' },
+    { header: 'توضیحات', value: (l) => l.description },
+  ];
+
   return (
     <div className="space-y-4">
       <PageHeader
@@ -136,6 +151,13 @@ export function LoanList({ loans, accounts, employees = [], canManage = false }:
             <span className="font-mono text-[11px] opacity-70">{fa(loans.filter((l) => v.match(l, now)).length)}</span>
           </button>
         ))}
+        <div className="flex-1" />
+        <ExportMenu
+          title="قرض‌های کارمندان"
+          subtitle={view === 'all' ? undefined : `نما: ${current.label}`}
+          columns={exportColumns}
+          rows={rows}
+        />
       </div>
 
       <div className={cn('grid gap-4', peek && 'lg:grid-cols-[1fr_340px]')}>

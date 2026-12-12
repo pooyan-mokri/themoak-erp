@@ -10,6 +10,8 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { PageHeader } from '@/components/layout/page-header';
 import { SectionCard } from '@/components/dashboard/section-card';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 import { Currency } from '@/lib/types';
 import { formatJalaliDate, formatJalaliDateTime } from '@/lib/date-utils';
 import { cn } from '@/lib/utils';
@@ -72,6 +74,14 @@ export function ExchangeRateManager({ rates, canManage = false }: { rates: Rate[
     });
     return withChange.reverse();
   }, [rates]);
+
+  const exportColumns: ExportColumn<(typeof history)[number]>[] = [
+    { header: 'تاریخ', value: (r) => r.date, kind: 'date' },
+    { header: 'ارز', value: (r) => CURRENCY_NAMES[r.currency] ?? r.currency },
+    { header: 'کد ارز', value: (r) => r.currency },
+    { header: 'نرخ (تومان)', value: (r) => r.rateToToman, kind: 'number' },
+    { header: 'نسبت به ثبت قبلی (٪)', value: (r) => (r.change === null ? null : Math.round(r.change * 10) / 10), kind: 'number' },
+  ];
 
   // Converter: an amount of a currency to Toman at its latest rate, or back.
   const [pickedCurrency, setCalcCurrency] = useState<string>(rows[0]?.currency ?? '');
@@ -168,7 +178,11 @@ export function ExchangeRateManager({ rates, canManage = false }: { rates: Rate[
             )}
           </div>
 
-          <SectionCard title="تاریخچه نرخ‌ها" count={fa(history.length)}>
+          <SectionCard
+            title="تاریخچه نرخ‌ها"
+            count={fa(history.length)}
+            aside={<ExportMenu title="تاریخچه نرخ ارز" columns={exportColumns} rows={history} />}
+          >
             {history.length === 0 ? (
               <p className="py-6 text-center text-[13px] text-muted-foreground">هر نرخی که ثبت شود، اینجا با تاریخش می‌ماند.</p>
             ) : (

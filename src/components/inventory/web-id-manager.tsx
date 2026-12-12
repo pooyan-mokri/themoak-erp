@@ -22,6 +22,8 @@ import {
 } from '@/components/ui/alert-dialog';
 import { applyWebIdSeed, setProductWebId } from '@/actions/web-id';
 import { SEED_STATUS_LABEL, type SeedPlan } from '@/lib/web-id-seed-plan';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 
 type MissingProduct = { id: string; name: string; sku: string; sellPrice?: number };
 
@@ -179,11 +181,17 @@ function SeedCard({ plan, isAdmin }: { plan: SeedPlan; isAdmin: boolean }) {
   );
 }
 
+const missingColumns: ExportColumn<MissingProduct>[] = [
+  { header: 'کالا', value: (p) => p.name },
+  { header: 'SKU', value: (p) => p.sku },
+];
+
 function MissingCard({ products }: { products: MissingProduct[] }) {
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
         <CardTitle>کالاهای فروختنی بدون شناسهٔ سایت ({fa(products.length)})</CardTitle>
+        <ExportMenu title="کالاهای فروختنی بدون شناسهٔ سایت" columns={missingColumns} rows={products} />
       </CardHeader>
       <CardContent className="space-y-3">
         {products.length === 0 ? (

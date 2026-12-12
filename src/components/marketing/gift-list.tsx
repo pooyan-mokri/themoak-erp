@@ -43,6 +43,7 @@ export function GiftList({ gifts, canSeeCost }: GiftListProps) {
       key: 'date',
       label: 'تاریخ',
       sortable: true,
+      exportKind: 'date',
       render: (gift) => <span className="font-mono text-[12px] text-muted-foreground">{formatJalaliDate(gift.date)}</span>,
     },
     {
@@ -62,6 +63,7 @@ export function GiftList({ gifts, canSeeCost }: GiftListProps) {
       key: 'quantity',
       label: 'تعداد',
       sortable: true,
+      exportKind: 'number',
       render: (gift) => formatNumber(gift.quantity),
     },
     {
@@ -85,6 +87,7 @@ export function GiftList({ gifts, canSeeCost }: GiftListProps) {
       key: 'totalCost',
       label: 'هزینه کل (تومان)',
       sortable: true,
+      exportKind: 'money',
       render: (gift) => (
         <span className="font-medium tabular-nums">{formatCurrency(gift.totalCost ?? 0)}</span>
       ),
@@ -108,6 +111,7 @@ export function GiftList({ gifts, canSeeCost }: GiftListProps) {
           searchKeys={['product', 'recipientName']}
           defaultSort={{ key: 'date', direction: 'desc' }}
           pageSize={15}
+          exportTitle="تاریخچه هدایای بازاریابی"
           emptyMessage="هیچ هدیه بازاریابی ثبت نشده است. هدیه با «ثبت هدیه جدید» از انبار کم و به‌عنوان هزینه بازاریابی ثبت می‌شود."
         />
     </div>

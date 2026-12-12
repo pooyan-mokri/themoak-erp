@@ -10,6 +10,8 @@ import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { PageHeader } from '@/components/layout/page-header';
 import { KpiCard } from '@/components/dashboard/kpi-card';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 import { cn } from '@/lib/utils';
 import { formatJalaliDate } from '@/lib/date-utils';
 import { cancelSalaryAdvance } from '@/actions/salary-advance';
@@ -93,6 +95,19 @@ export function SalaryAdvanceList({
     (a) => current.match(a) && (!q || a.employee.name.includes(q) || (a.description ?? '').includes(q)),
   );
 
+  const exportColumns: ExportColumn<SalaryAdvance>[] = [
+    { header: 'کارمند', value: (a) => a.employee.name },
+    { header: 'توضیحات', value: (a) => a.description },
+    { header: 'تاریخ پرداخت', value: (a) => a.date, kind: 'date' },
+    { header: 'مبلغ (تومان)', value: (a) => a.amount, kind: 'money' },
+    {
+      header: 'کسر از حقوق',
+      value: (a) => periodLabel(a.payroll?.periodYear ?? a.periodYear, a.payroll?.periodMonth ?? a.periodMonth),
+    },
+    { header: 'حساب', value: (a) => a.account.name },
+    { header: 'وضعیت', value: (a) => statusOf(a).label },
+  ];
+
   const cancel = (a: SalaryAdvance) => {
     if (!window.confirm(`مساعده ${fa(a.amount)} تومانی ${a.employee.name} لغو شود؟ مبلغ به حساب «${a.account.name}» برمی‌گردد.`)) return;
     startCancelling(async () => {
@@ -164,6 +179,12 @@ export function SalaryAdvanceList({
           </button>
         ))}
         <div className="flex-1" />
+        <ExportMenu
+          title="مساعده"
+          subtitle={[view === 'all' ? '' : current.label, q ? `جستجو: ${q}` : ''].filter(Boolean).join(' — ') || undefined}
+          columns={exportColumns}
+          rows={rows}
+        />
         <div className="relative w-full sm:w-64">
           <Search className="pointer-events-none absolute start-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="نام کارمند یا توضیحات" className="ps-8" />

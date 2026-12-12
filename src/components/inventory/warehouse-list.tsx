@@ -15,6 +15,8 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 
 interface Warehouse {
   id: string;
@@ -59,82 +61,93 @@ export function WarehouseList({ warehouses, isAdmin = false, canEdit = false, st
     }
   };
 
+  const exportColumns: ExportColumn<Warehouse>[] = [
+    { header: 'نام انبار', value: (w) => w.name },
+    { header: 'نوع', value: (w) => (w.isVirtual ? 'مجازی' : 'فیزیکی') },
+    { header: 'موجودی', value: (w) => stockByWarehouse[w.id] ?? 0, kind: 'number' },
+  ];
+
   return (
-    <div className="rounded-md border">
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead className="text-right">نام انبار</TableHead>
-            <TableHead className="text-right">نوع</TableHead>
-            <TableHead className="text-right">موجودی</TableHead>
-            <TableHead className="text-left">عملیات</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {warehouses.map((warehouse) => {
-            const stock = stockByWarehouse[warehouse.id] ?? 0;
-            const isSiteWarehouse = warehouse.id === siteWarehouseId;
-            // Any non-zero row blocks it, even when the rows sum to 0; so does being the website's warehouse.
-            const removable = !isSiteWarehouse && !nonZeroStock[warehouse.id];
-            const canDelete = isAdmin && removable;
-            return (
-            <TableRow key={warehouse.id}>
-              <TableCell className="font-medium">
-                <Link
-                  href={`/dashboard/inventory/warehouses/${warehouse.id}`}
-                  className="hover:underline text-primary"
-                >
-                  {warehouse.name}
-                </Link>
-              </TableCell>
-              <TableCell>
-                {warehouse.isVirtual ? (
-                  <Badge variant="secondary">مجازی</Badge>
-                ) : (
-                  <Badge variant="outline">فیزیکی</Badge>
-                )}
-              </TableCell>
-              <TableCell>
-                {stock === 0 ? (
-                  <span className="text-muted-foreground">۰</span>
-                ) : (
-                  <span className="font-medium">{stock.toLocaleString('fa-IR')}</span>
-                )}
-              </TableCell>
-              <TableCell className="text-left">
-                <div className="flex justify-end gap-2">
-                  {canEdit && <WarehouseEditDialog warehouse={warehouse} />}
-                  {isAdmin && (
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="text-amber-600 hover:text-amber-700 hover:bg-amber-50 disabled:opacity-30"
-                      onClick={() => handleArchive(warehouse.id)}
-                      disabled={!removable}
-                      title={removable ? 'آرشیو انبار' : isSiteWarehouse ? SITE_WAREHOUSE_HINT : 'فقط انبارهایی که هیچ موجودی مثبت یا منفی ندارند قابل آرشیو هستند'}
-                    >
-                      <Archive className="h-4 w-4" />
-                    </Button>
-                  )}
-                  {isAdmin && (
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="text-red-500 hover:text-red-600 hover:bg-red-50 disabled:opacity-30"
-                      onClick={() => handleDelete(warehouse.id)}
-                      disabled={!canDelete}
-                      title={canDelete ? 'حذف انبار' : isSiteWarehouse ? SITE_WAREHOUSE_HINT : 'فقط انبارهایی که هیچ موجودی مثبت یا منفی ندارند قابل حذف هستند'}
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </Button>
-                  )}
-                </div>
-              </TableCell>
+    <div className="space-y-2">
+      <div className="flex justify-end">
+        <ExportMenu title="انبارها" columns={exportColumns} rows={warehouses} />
+      </div>
+      <div className="rounded-md border">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="text-right">نام انبار</TableHead>
+              <TableHead className="text-right">نوع</TableHead>
+              <TableHead className="text-right">موجودی</TableHead>
+              <TableHead className="text-left">عملیات</TableHead>
             </TableRow>
-            );
-          })}
-        </TableBody>
-      </Table>
+          </TableHeader>
+          <TableBody>
+            {warehouses.map((warehouse) => {
+              const stock = stockByWarehouse[warehouse.id] ?? 0;
+              const isSiteWarehouse = warehouse.id === siteWarehouseId;
+              // Any non-zero row blocks it, even when the rows sum to 0; so does being the website's warehouse.
+              const removable = !isSiteWarehouse && !nonZeroStock[warehouse.id];
+              const canDelete = isAdmin && removable;
+              return (
+              <TableRow key={warehouse.id}>
+                <TableCell className="font-medium">
+                  <Link
+                    href={`/dashboard/inventory/warehouses/${warehouse.id}`}
+                    className="hover:underline text-primary"
+                  >
+                    {warehouse.name}
+                  </Link>
+                </TableCell>
+                <TableCell>
+                  {warehouse.isVirtual ? (
+                    <Badge variant="secondary">مجازی</Badge>
+                  ) : (
+                    <Badge variant="outline">فیزیکی</Badge>
+                  )}
+                </TableCell>
+                <TableCell>
+                  {stock === 0 ? (
+                    <span className="text-muted-foreground">۰</span>
+                  ) : (
+                    <span className="font-medium">{stock.toLocaleString('fa-IR')}</span>
+                  )}
+                </TableCell>
+                <TableCell className="text-left">
+                  <div className="flex justify-end gap-2">
+                    {canEdit && <WarehouseEditDialog warehouse={warehouse} />}
+                    {isAdmin && (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="text-amber-600 hover:text-amber-700 hover:bg-amber-50 disabled:opacity-30"
+                        onClick={() => handleArchive(warehouse.id)}
+                        disabled={!removable}
+                        title={removable ? 'آرشیو انبار' : isSiteWarehouse ? SITE_WAREHOUSE_HINT : 'فقط انبارهایی که هیچ موجودی مثبت یا منفی ندارند قابل آرشیو هستند'}
+                      >
+                        <Archive className="h-4 w-4" />
+                      </Button>
+                    )}
+                    {isAdmin && (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="text-red-500 hover:text-red-600 hover:bg-red-50 disabled:opacity-30"
+                        onClick={() => handleDelete(warehouse.id)}
+                        disabled={!canDelete}
+                        title={canDelete ? 'حذف انبار' : isSiteWarehouse ? SITE_WAREHOUSE_HINT : 'فقط انبارهایی که هیچ موجودی مثبت یا منفی ندارند قابل حذف هستند'}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    )}
+                  </div>
+                </TableCell>
+              </TableRow>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </div>
     </div>
   );
 }

@@ -4,6 +4,8 @@ import { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, Search } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { PageHeader } from '@/components/layout/page-header';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 import { cn } from '@/lib/utils';
 import { LegendItem, SERIES, StackBar, fa } from './finance-bits';
 
@@ -65,6 +67,17 @@ export function ARAgingReport({ data }: ARAgingReportProps) {
     });
   }, [data, query, sort]);
 
+  const exportColumns: ExportColumn<ARAgingBucket>[] = [
+    { header: 'مشتری', value: (row) => row.customerName },
+    { header: 'کل بدهی (تومان)', value: (row) => row.totalDue, kind: 'money' },
+    ...BUCKETS.map((bucket): ExportColumn<ARAgingBucket> => ({
+      header: `${bucket.label} (تومان)`,
+      value: (row) => row[bucket.key],
+      kind: 'money',
+    })),
+    { header: 'وضعیت', value: (row) => (row.days90Plus > 0 ? 'معوق بیش از ۹۰ روز' : '') },
+  ];
+
   const share = (value: number) => (totals.totalDue > 0 ? (value / totals.totalDue) * 100 : 0);
   const overdue90 = data.filter((row) => row.days90Plus > 0).length;
 
@@ -125,6 +138,12 @@ export function ARAgingReport({ data }: ARAgingReportProps) {
           ))}
         </div>
         <div className="flex-1" />
+        <ExportMenu
+          title="گزارش سنی مطالبات"
+          subtitle={query.trim() ? `جستجو: ${query.trim()}` : undefined}
+          columns={exportColumns}
+          rows={rows}
+        />
         <div className="relative w-full sm:w-64">
           <Search className="pointer-events-none absolute start-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="نام مشتری" className="ps-8" />

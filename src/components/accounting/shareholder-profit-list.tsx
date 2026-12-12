@@ -17,6 +17,8 @@ import { ShareholderWithdrawalForm } from './shareholder-withdrawal-form';
 import { formatJalaliDate } from '@/lib/date-utils';
 import { DollarSign } from 'lucide-react';
 import { profitPeriods } from '@/lib/profit-periods';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 
 interface ShareholderProfit {
   id: string;
@@ -61,11 +63,23 @@ export function ShareholderProfitList({ profits: initialProfits, accounts }: Sha
     return new Intl.NumberFormat('fa-IR').format(Math.round(amount)) + ' تومان';
   };
 
+  const exportColumns: ExportColumn<ShareholderProfit>[] = [
+    { header: 'صاحب سهام', value: (p) => p.shareholder.name },
+    { header: 'سهم (٪)', value: (p) => Number(p.shareholder.percentage), kind: 'number' },
+    { header: 'مبلغ کل (تومان)', value: (p) => Math.round(p.amount), kind: 'money' },
+    { header: 'برداشت شده (تومان)', value: (p) => Math.round(p.withdrawn), kind: 'money' },
+    { header: 'قابل برداشت (تومان)', value: (p) => Math.round(p.available), kind: 'money' },
+    { header: 'از تاریخ', value: (p) => p.periodStart, kind: 'date' },
+    { header: 'تا تاریخ', value: (p) => p.periodEnd, kind: 'date' },
+    { header: 'توضیحات', value: (p) => p.description },
+  ];
+
   return (
     <>
       <Card>
-        <CardHeader>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0">
           <CardTitle>لیست سودهای قابل برداشت</CardTitle>
+          <ExportMenu title="سود سهامداران" columns={exportColumns} rows={profits} />
         </CardHeader>
         <CardContent>
           <div className="overflow-x-auto">

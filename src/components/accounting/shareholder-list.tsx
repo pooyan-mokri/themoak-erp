@@ -15,6 +15,8 @@ import {
 import { Trash2, Edit, Plus } from 'lucide-react';
 import { toast } from 'sonner';
 import { ShareholderForm } from './shareholder-form';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 import { fa } from './finance-bits';
 
 interface Shareholder {
@@ -111,6 +113,19 @@ export function ShareholderList({ shareholders: initialShareholders, balances = 
 
   const totalPercentage = shareholders.reduce((sum, s) => sum + s.percentage, 0);
 
+  const exportColumns: ExportColumn<Shareholder>[] = [
+    { header: 'سهامدار', value: (s) => s.name },
+    { header: 'سهم (٪)', value: (s) => s.percentage, kind: 'number' },
+    { header: 'تلفن', value: (s) => s.phone },
+    { header: 'ایمیل', value: (s) => s.email },
+    { header: 'مانده سرمایه (تومان)', value: (s) => Math.abs(balances[s.id] ?? 0), kind: 'money' },
+    {
+      header: 'طلبکار/بدهکار',
+      value: (s) => ((balances[s.id] ?? 0) > 0 ? 'طلبکار' : (balances[s.id] ?? 0) < 0 ? 'بدهکار' : ''),
+    },
+    { header: 'تراکنش‌ها', value: (s) => s._count.transactions, kind: 'number' },
+  ];
+
   return (
     <>
       <div className="overflow-hidden rounded-lg border bg-card">
@@ -119,13 +134,16 @@ export function ShareholderList({ shareholders: initialShareholders, balances = 
             سهامداران
             <span className="rounded bg-secondary px-1.5 font-mono text-[11px] font-normal text-muted-foreground">{fa(shareholders.length)}</span>
           </h3>
-          <span className="text-[12.5px] text-muted-foreground">
-            مجموع سهم‌ها {pct(totalPercentage)}
-            {totalPercentage < 100 && ` · ${pct(100 - totalPercentage)} باقیمانده`}
-            {totalPercentage > 100 && (
-              <span className="ms-2 rounded-full bg-danger-soft px-2 py-0.5 text-[11.5px] text-danger">بیش از ۱۰۰٪</span>
-            )}
-          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-[12.5px] text-muted-foreground">
+              مجموع سهم‌ها {pct(totalPercentage)}
+              {totalPercentage < 100 && ` · ${pct(100 - totalPercentage)} باقیمانده`}
+              {totalPercentage > 100 && (
+                <span className="ms-2 rounded-full bg-danger-soft px-2 py-0.5 text-[11.5px] text-danger">بیش از ۱۰۰٪</span>
+              )}
+            </span>
+            <ExportMenu title="سهامداران" columns={exportColumns} rows={shareholders} />
+          </div>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-[13.5px]">

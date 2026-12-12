@@ -1,5 +1,5 @@
 import { getPromotions } from '@/actions/promotion';
-import { PromotionList } from '@/components/crm/promotion-list';
+import { PromotionExport, PromotionList } from '@/components/crm/promotion-list';
 import { PageHeader } from '@/components/layout/page-header';
 import { Button } from '@/components/ui/button';
 import { Plus } from 'lucide-react';
@@ -17,14 +17,17 @@ export default async function PromotionsPage() {
         title="کدهای تخفیف و کمپین‌ها"
         description={`${active.toLocaleString('fa-IR')} کد فعال از ${promotions.length.toLocaleString('fa-IR')}`}
         actions={
-          canManage && (
-            <Button asChild>
-              <Link href="/dashboard/crm/promotions/new">
-                <Plus className="h-4 w-4" />
-                کد تخفیف جدید
-              </Link>
-            </Button>
-          )
+          <>
+            <PromotionExport promotions={promotions} />
+            {canManage && (
+              <Button asChild>
+                <Link href="/dashboard/crm/promotions/new">
+                  <Plus className="h-4 w-4" />
+                  کد تخفیف جدید
+                </Link>
+              </Button>
+            )}
+          </>
         }
       />
 

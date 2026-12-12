@@ -60,7 +60,7 @@ export default async function WarehouseDetailsPage({ params: paramsPromise }: { 
         </div>
       </div>
 
-      <StockList inventory={inventory} canSeeCost={canSeeCost} />
+      <StockList inventory={inventory} canSeeCost={canSeeCost} exportTitle={`موجودی ${warehouse.name}`} />
     </div>
   );
 }

@@ -4,6 +4,8 @@ import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { CalendarDays, Search } from 'lucide-react';
 import { Input } from '@/components/ui/input';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 import { formatJalaliDate } from '@/lib/date-utils';
 import { cn } from '@/lib/utils';
 import type { ProjectFigures } from '@/actions/project';
@@ -36,6 +38,26 @@ export function ProjectList({ projects, figures = {}, showBudget = false }: Proj
     );
   }, [projects, status, query]);
 
+  const tasksOf = (p: any) => figures[p.id]?.tasks ?? p._count?.tasks ?? 0;
+  const exportColumns: ExportColumn<any>[] = [
+    { header: 'نام پروژه', value: (p) => p.name },
+    { header: 'وضعیت', value: (p) => projectStatus(p.status).label },
+    { header: 'تاریخ شروع', value: (p) => p.startDate, kind: 'date' },
+    { header: 'تاریخ پایان', value: (p) => p.endDate, kind: 'date' },
+    { header: 'وظایف', value: (p) => tasksOf(p), kind: 'number' },
+    { header: 'انجام شده', value: (p) => figures[p.id]?.done ?? 0, kind: 'number' },
+    { header: 'پیشرفت (٪)', value: (p) => (tasksOf(p) > 0 ? Math.round(((figures[p.id]?.done ?? 0) / tasksOf(p)) * 100) : 0), kind: 'number' },
+    { header: 'وظایف دیرکرد', value: (p) => figures[p.id]?.overdue ?? 0, kind: 'number' },
+    // Budget and spend are finance data, as on the cards.
+    ...(showBudget
+      ? ([
+          { header: 'بودجه (تومان)', value: (p) => (p.budget ? Number(p.budget) : null), kind: 'money' },
+          { header: 'هزینه شده (تومان)', value: (p) => figures[p.id]?.spent, kind: 'money' },
+        ] satisfies ExportColumn<any>[])
+      : []),
+    { header: 'توضیحات', value: (p) => p.description },
+  ];
+
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -54,6 +76,12 @@ export function ProjectList({ projects, figures = {}, showBudget = false }: Proj
           </button>
         ))}
         <div className="flex-1" />
+        <ExportMenu
+          title="پروژه‌ها"
+          subtitle={[status === 'all' ? '' : `وضعیت: ${projectStatus(status).label}`, query.trim() ? `جستجو: ${query.trim()}` : ''].filter(Boolean).join(' — ') || undefined}
+          columns={exportColumns}
+          rows={rows}
+        />
         <div className="relative w-full sm:w-60">
           <Search className="pointer-events-none absolute start-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="نام یا توضیحات پروژه" className="ps-8" />

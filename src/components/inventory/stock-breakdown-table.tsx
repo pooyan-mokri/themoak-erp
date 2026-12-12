@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { SectionCard } from '@/components/dashboard/section-card';
 import { cn } from '@/lib/utils';
 import { STOCK_STATUS, stockStatus } from './stock-status';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 
 interface StockBreakdownItem {
   warehouseId: string;
@@ -16,6 +18,8 @@ interface StockBreakdownItem {
 
 interface StockBreakdownTableProps {
   breakdown: StockBreakdownItem[];
+  /** For the export's subtitle. */
+  productName?: string;
 }
 
 const fa = (n: number) => new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 0 }).format(n);
@@ -27,7 +31,7 @@ const TABS = [
 ] as const;
 
 /** Stock by warehouse, physical or virtual (consignment), with each one's share of the product's total. */
-export function StockBreakdownTable({ breakdown }: StockBreakdownTableProps) {
+export function StockBreakdownTable({ breakdown, productName }: StockBreakdownTableProps) {
   const [tab, setTab] = useState<(typeof TABS)[number]['id']>('all');
   const total = breakdown.reduce((sum, item) => sum + item.quantity, 0);
   // Shares are of the units actually on hand, so a warehouse below zero cannot push the others past 100٪.
@@ -35,6 +39,13 @@ export function StockBreakdownTable({ breakdown }: StockBreakdownTableProps) {
   const current = TABS.find((t) => t.id === tab) ?? TABS[0];
   const rows = breakdown.filter(current.match).sort((a, b) => b.quantity - a.quantity);
   const shown = rows.reduce((sum, item) => sum + item.quantity, 0);
+  const exportColumns: ExportColumn<StockBreakdownItem>[] = [
+    { header: 'انبار', value: (item) => item.warehouseName },
+    { header: 'نوع', value: (item) => (item.isVirtual ? 'مجازی (امانی)' : 'فیزیکی') },
+    { header: 'موجودی (عدد)', value: (item) => item.quantity, kind: 'number' },
+    { header: 'سهم از کل (٪)', value: (item) => (onHand > 0 ? Math.round((Math.max(0, item.quantity) / onHand) * 100) : 0), kind: 'number' },
+    { header: 'وضعیت', value: (item) => STOCK_STATUS[stockStatus(item.quantity)].label },
+  ];
 
   return (
     <SectionCard
@@ -42,24 +53,32 @@ export function StockBreakdownTable({ breakdown }: StockBreakdownTableProps) {
       count={fa(breakdown.length)}
       aside={
         breakdown.length > 0 && (
-          <div className="flex items-center border-b" role="tablist">
-            {TABS.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                role="tab"
-                aria-selected={tab === t.id}
-                onClick={() => setTab(t.id)}
-                className={cn(
-                  '-mb-px h-8 border-b-2 px-2.5 text-[12.5px] transition-colors duration-150',
-                  tab === t.id ? 'border-brand font-medium text-brand' : 'border-transparent text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {t.label}
-                <span className="ms-1 font-mono text-[11px] opacity-70">{fa(breakdown.filter(t.match).length)}</span>
-              </button>
-            ))}
-          </div>
+          <>
+            <div className="flex items-center border-b" role="tablist">
+              {TABS.map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === t.id}
+                  onClick={() => setTab(t.id)}
+                  className={cn(
+                    '-mb-px h-8 border-b-2 px-2.5 text-[12.5px] transition-colors duration-150',
+                    tab === t.id ? 'border-brand font-medium text-brand' : 'border-transparent text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {t.label}
+                  <span className="ms-1 font-mono text-[11px] opacity-70">{fa(breakdown.filter(t.match).length)}</span>
+                </button>
+              ))}
+            </div>
+            <ExportMenu
+              title="توزیع موجودی در انبارها"
+              subtitle={[productName, tab === 'all' ? '' : current.label].filter(Boolean).join(' — ') || undefined}
+              columns={exportColumns}
+              rows={rows}
+            />
+          </>
         )
       }
     >

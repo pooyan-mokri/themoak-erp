@@ -6,6 +6,7 @@ import { NewShareholderButton, ShareholderList } from '@/components/accounting/s
 import { ShareholderDepositForm } from '@/components/accounting/shareholder-deposit-form';
 import { ShareholderWithdrawalForm } from '@/components/accounting/shareholder-withdrawal-form';
 import { ShareholderBalanceList } from '@/components/accounting/shareholder-balance-list';
+import { ShareholderEventsExport } from '@/components/accounting/shareholder-events-export';
 import { LegendItem, SERIES, StackBar, fa } from '@/components/accounting/finance-bits';
 import { PageHeader } from '@/components/layout/page-header';
 import { KpiCard } from '@/components/dashboard/kpi-card';
@@ -122,7 +123,13 @@ export default async function ShareholdersPage() {
         <TabsContent value="manage">
           <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
             <ShareholderList shareholders={shareholders} balances={balances} canManage={canManage} />
-            <SectionCard title="رویدادهای سرمایه" count={fa(events.length)} aside={<span className="text-muted-foreground">مبلغ به تومان</span>}>
+            <SectionCard title="رویدادهای سرمایه" count={fa(events.length)} aside={
+                <>
+                  <span className="text-muted-foreground">مبلغ به تومان</span>
+                  <ShareholderEventsExport events={events} />
+                </>
+              }
+            >
               {events.length === 0 ? (
                 <p className="py-4 text-[13px] text-muted-foreground">
                   هنوز واریز یا برداشت سرمایه‌ای ثبت نشده است.{canManage && ' از زبانه «واریز سرمایه» ثبت کنید.'}

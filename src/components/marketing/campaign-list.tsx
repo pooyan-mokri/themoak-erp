@@ -4,6 +4,8 @@ import { useState } from 'react';
 import { formatJalaliDate } from '@/lib/date-utils';
 import { cn } from '@/lib/utils';
 import { CAMPAIGN_STATUSES, campaignStatus, channelOf, fa } from './marketing-labels';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 
 interface Campaign {
   id: string;
@@ -35,6 +37,19 @@ export function CampaignList({ campaigns, compact = false }: CampaignListProps) 
     ...CAMPAIGN_STATUSES.map((s) => ({ id: s.id, label: s.label, count: campaigns.filter((c) => c.status === s.id).length })),
   ];
   const rows = status === 'all' ? campaigns : campaigns.filter((c) => c.status === status);
+  // The spend column only when the spend is sent (cost.view).
+  const canSeeSpend = campaigns.some((c) => c.spentAmount !== null);
+  const exportColumns: ExportColumn<Campaign>[] = [
+    { header: 'نام کمپین', value: (c) => c.name },
+    { header: 'کانال', value: (c) => channelOf(c.type).label },
+    { header: 'وضعیت', value: (c) => campaignStatus(c.status).label },
+    { header: 'از تاریخ', value: (c) => c.startDate, kind: 'date' },
+    { header: 'تا تاریخ', value: (c) => c.endDate, kind: 'date' },
+    { header: 'هدایا', value: (c) => c._count.gifts, kind: 'number' },
+    { header: 'بودجه (تومان)', value: (c) => c.budget, kind: 'money' },
+    ...(canSeeSpend ? [{ header: 'هزینه شده (تومان)', value: (c: Campaign) => c.spentAmount, kind: 'money' as const }] : []),
+    { header: 'توضیحات', value: (c) => c.description },
+  ];
 
   return (
     <div className="space-y-3">
@@ -54,6 +69,13 @@ export function CampaignList({ campaigns, compact = false }: CampaignListProps) 
               <span className="font-mono text-[11px] opacity-70">{fa(chip.count)}</span>
             </button>
           ))}
+          <div className="flex-1" />
+          <ExportMenu
+            title="کمپین‌های بازاریابی"
+            subtitle={status === 'all' ? undefined : `وضعیت: ${campaignStatus(status).label}`}
+            columns={exportColumns}
+            rows={rows}
+          />
         </div>
       )}
 

@@ -92,6 +92,7 @@ export function AssetList({ assets, canManage }: AssetListProps) {
       key: 'assetType',
       label: 'نوع',
       sortable: true,
+      exportValue: (asset) => (asset.assetType === 'FIXED' ? 'دارایی ثابت' : 'کالای مصرفی'),
       render: (asset) => {
         const assetTypeLabel = asset.assetType === 'FIXED' ? 'دارایی ثابت' : 'کالای مصرفی';
         const assetTypeBadge = asset.assetType === 'FIXED' 
@@ -108,6 +109,8 @@ export function AssetList({ assets, canManage }: AssetListProps) {
       key: 'quantity',
       label: 'تعداد',
       sortable: true,
+      exportValue: (asset) => (asset.assetType === 'CONSUMABLE' ? asset.quantity : null),
+      exportKind: 'number',
       render: (asset) =>
         asset.assetType === 'CONSUMABLE' && asset.quantity !== null && asset.quantity !== undefined
           ? asset.quantity.toLocaleString('fa-IR')
@@ -117,12 +120,16 @@ export function AssetList({ assets, canManage }: AssetListProps) {
       key: 'purchaseDate',
       label: 'تاریخ خرید',
       sortable: true,
+      exportKind: 'date',
       render: (asset) => formatJalaliDate(asset.purchaseDate),
     },
     {
       key: 'purchasePrice',
       label: 'قیمت خرید',
+      exportLabel: 'قیمت خرید (تومان)',
       sortable: true,
+      exportValue: (asset) => Number(asset.purchasePrice),
+      exportKind: 'money',
       // For a consumable this is the unit cost; its value is quantity × unit cost.
       render: (asset) =>
         asset.assetType === 'CONSUMABLE'
@@ -132,13 +139,19 @@ export function AssetList({ assets, canManage }: AssetListProps) {
     {
       key: 'currentValue',
       label: 'ارزش فعلی',
+      exportLabel: 'ارزش فعلی (تومان)',
       sortable: true,
+      exportValue: (asset) => Number(asset.currentValue),
+      exportKind: 'money',
       render: (asset) => <span className="font-semibold">{formatCurrency(asset.currentValue)}</span>,
     },
     {
       key: 'depreciation',
       label: 'استهلاک',
+      exportLabel: 'استهلاک (تومان)',
       sortable: false,
+      exportValue: (asset) => calculateDepreciation(asset).depreciation,
+      exportKind: 'money',
       render: (asset) => {
         const { depreciation, depreciationPercent } = calculateDepreciation(asset);
         return (
@@ -154,13 +167,16 @@ export function AssetList({ assets, canManage }: AssetListProps) {
     {
       key: 'usefulLife',
       label: 'عمر مفید',
+      exportLabel: 'عمر مفید (سال)',
       sortable: true,
+      exportKind: 'number',
       render: (asset) => `${asset.usefulLife} سال`,
     },
     {
       key: 'actions',
       label: 'عملیات',
       sortable: false,
+      noExport: true,
       className: 'text-right',
       render: (asset) => (
         <div className="flex items-center gap-2">
@@ -209,6 +225,7 @@ export function AssetList({ assets, canManage }: AssetListProps) {
       defaultSort={{ key: 'purchaseDate', direction: 'desc' }}
       pageSize={15}
       emptyMessage="هنوز دارایی ثبت نشده است"
+      exportTitle="دارایی‌های ثابت و مصرفی"
     />
   );
 }
