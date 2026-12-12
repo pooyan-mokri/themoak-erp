@@ -20,6 +20,8 @@ import { useRouter } from 'next/navigation';
 import { attachExchangeReceipt, deleteCurrencyExchange, removeExchangeReceipt } from '@/actions/currency-exchange';
 import { CurrencyExchangeEditDialog } from './currency-exchange-edit-dialog';
 import { TransactionReceipt } from './transaction-receipt';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 
 interface CurrencyExchangeHistoryProps {
   history: Array<{
@@ -90,6 +92,22 @@ export function CurrencyExchangeHistory({ history, isAdmin = false, canManage = 
   const describe = (e: CurrencyExchangeHistoryProps['history'][number]) =>
     `${formatJalaliDate(e.date)}: ${formatCurrency(e.sourceAmount, e.sourceCurrency)} ${e.sourceCurrency ?? ''} از «${e.sourceAccount ?? '—'}» به ${formatCurrency(e.targetAmount, e.targetCurrency)} ${e.targetCurrency ?? ''} در «${e.targetAccount ?? '—'}»`;
 
+  type Exchange = CurrencyExchangeHistoryProps['history'][number];
+  const currencyLabel = (currency: Currency | null) => (currency === Currency.TOMAN ? 'تومان' : currency);
+  const exportColumns: ExportColumn<Exchange>[] = [
+    { header: 'تاریخ', value: (e) => e.date, kind: 'date' },
+    { header: 'نوع', value: (e) => kindOf(e.sourceCurrency, e.targetCurrency) },
+    { header: 'برداشت از', value: (e) => e.sourceAccount },
+    { header: 'مبلغ برداشت', value: (e) => e.sourceAmount, kind: 'number' },
+    { header: 'ارز برداشت', value: (e) => currencyLabel(e.sourceCurrency) },
+    { header: 'واریز به', value: (e) => e.targetAccount },
+    { header: 'مبلغ واریز', value: (e) => e.targetAmount, kind: 'number' },
+    { header: 'ارز واریز', value: (e) => currencyLabel(e.targetCurrency) },
+    { header: 'نرخ تبدیل', value: (e) => e.exchangeRate, kind: 'number' },
+    { header: 'توضیحات', value: (e) => e.description },
+    { header: 'وضعیت سند', value: (e) => (e.complete ? '' : 'سند ناقص') },
+  ];
+
   return (
     <div className="overflow-hidden rounded-lg border bg-card">
       <div className="flex items-center gap-2 px-4 pt-4 pb-3">
@@ -97,6 +115,8 @@ export function CurrencyExchangeHistory({ history, isAdmin = false, canManage = 
         <span className="rounded bg-secondary px-1.5 font-mono text-[11px] text-muted-foreground">
           {new Intl.NumberFormat('fa-IR').format(history.length)}
         </span>
+        <div className="flex-1" />
+        <ExportMenu title="معاملات ارز" columns={exportColumns} rows={history} />
       </div>
       {history.length > 0 ? (
         <div className="overflow-x-auto">

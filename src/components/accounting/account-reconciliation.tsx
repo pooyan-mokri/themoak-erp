@@ -28,6 +28,8 @@ import {
 import { Wrench, CheckCircle2, Landmark, Flag, AlertTriangle } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatJalaliDate } from '@/lib/date-utils';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 import { adjustAccountBalance, recordBalanceBaseline, recordBankCheck } from '@/actions/accounting';
 
 type Row = {
@@ -173,6 +175,20 @@ export function AccountReconciliation({ rows, isAdmin }: { rows: Row[]; isAdmin:
   const signed = (n: number) => Math.round(n).toLocaleString('fa-IR', { signDisplay: 'exceptZero' });
   const mismatched = rows.filter((r) => Math.abs(r.difference) >= 1);
 
+  const exportColumns: ExportColumn<Row>[] = [
+    { header: 'حساب', value: (r) => r.name },
+    { header: 'ارز', value: (r) => r.currency },
+    { header: 'موجودی ثبت‌شده', value: (r) => Math.round(r.stored), kind: 'money' },
+    { header: 'جمع تراکنش‌ها', value: (r) => Math.round(r.computed), kind: 'money' },
+    { header: 'اختلاف', value: (r) => (Math.abs(r.difference) >= 1 ? Math.round(r.difference) : 'می‌خواند') },
+    { header: 'آخرین بررسی بانک', value: (r) => r.lastCheck?.checkedAt, kind: 'date' },
+    { header: 'موجودی بانک در آن بررسی', value: (r) => r.lastCheck?.bankBalance, kind: 'money' },
+    { header: 'موجودی سیستم در آن بررسی', value: (r) => r.lastCheck?.erpBalance, kind: 'money' },
+    { header: 'ثبت‌شده از آن بررسی', value: (r) => (r.lastCheck ? Math.round(r.changeSinceCheck ?? 0) : null), kind: 'money' },
+    { header: 'تراکنش', value: (r) => r.transactionCount, kind: 'number' },
+    { header: 'آخرین تراکنش', value: (r) => r.lastTransactionAt, kind: 'date' },
+  ];
+
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3">
@@ -193,8 +209,9 @@ export function AccountReconciliation({ rows, isAdmin }: { rows: Row[]; isAdmin:
       </div>
 
       <Card>
-        <CardHeader>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0">
           <CardTitle className="text-base">مقایسه موجودی ثبت‌شده با دفتر تراکنش‌ها و بانک</CardTitle>
+          <ExportMenu title="مغایرت‌گیری حساب‌ها" columns={exportColumns} rows={rows} />
         </CardHeader>
         <CardContent>
           <div className="rounded-md border overflow-x-auto">
