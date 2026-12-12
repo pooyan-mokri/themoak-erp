@@ -74,9 +74,10 @@ export function ProductActions({ products, canSeeCost, canSeeSellPrice, canManag
 
   return (
     <>
-      <Button variant="outline" onClick={handleExport}>
+      {/* Every product in the import's own format, to edit and bring back with «ورود از اکسل». */}
+      <Button variant="outline" onClick={handleExport} title="همهٔ کالاها در قالب فایل ورود، برای ویرایش گروهی">
         <Download className="h-4 w-4" />
-        خروجی اکسل
+        اکسل قالب ورود
       </Button>
       {canManage && (
         <>

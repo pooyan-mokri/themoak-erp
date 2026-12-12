@@ -54,3 +54,7 @@ test('file names: the title and the date, nothing a file system refuses', () => 
   assert.match(exportFileName(list), /^مشتریان-\d{4}-\d{2}-\d{2}$/);
   assert.equal(exportFileName({ title: 'x', fileName: 'a/b: c' }), 'a-b-c');
 });
+
+test('file names: no zero-width non-joiner, which browsers turn into «_»', () => {
+  assert.match(exportFileName({ title: 'فرصت‌های فروش' }), /^فرصتهای-فروش-\d{4}/);
+});

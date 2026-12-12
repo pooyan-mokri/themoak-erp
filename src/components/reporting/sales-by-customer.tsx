@@ -2,6 +2,8 @@
 
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 
 interface SalesByCustomerProps {
   data: {
@@ -13,11 +15,18 @@ interface SalesByCustomerProps {
   };
 }
 
+const columns: ExportColumn<SalesByCustomerProps['data']['topCustomers'][number]>[] = [
+  { header: 'نام مشتری', value: (c) => c.name },
+  { header: 'تعداد سفارش', value: (c) => c.count, kind: 'number' },
+  { header: 'مبلغ کل (تومان)', value: (c) => c.total, kind: 'money' },
+];
+
 export function SalesByCustomer({ data }: SalesByCustomerProps) {
   return (
     <Card className="col-span-1">
-      <CardHeader>
+      <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
         <CardTitle>فروش بر اساس مشتری (۱۰ برتر)</CardTitle>
+        <ExportMenu title="فروش بر اساس مشتری (۱۰ برتر)" columns={columns} rows={data.topCustomers} />
       </CardHeader>
       <CardContent>
         <Table>

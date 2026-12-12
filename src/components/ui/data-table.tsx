@@ -41,6 +41,8 @@ export interface DataTableColumn<T> {
   /** The cell in an export; by default the item's value at `key`. */
   exportValue?: (item: T) => ExportCell;
   exportKind?: ExportColumn<T>['kind'];
+  /** The column's header in an export, when it should say more than `label` (e.g. its unit). */
+  exportLabel?: string;
   /** Leave the column out of exports (actions, icons). */
   noExport?: boolean;
 }
@@ -267,7 +269,7 @@ export function DataTable<T extends Record<string, any>>({
             columns={columns
               .filter((column) => !column.noExport && column.label)
               .map((column) => ({
-                header: column.label,
+                header: column.exportLabel ?? column.label,
                 kind: column.exportKind,
                 value: (item: T) => {
                   if (column.exportValue) return column.exportValue(item);

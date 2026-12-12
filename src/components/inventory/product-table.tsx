@@ -44,6 +44,8 @@ import { foldSearchText } from './audit-count-view';
 import { GiftProductDialog } from './gift-product-dialog';
 import { ProductForm } from './product-form';
 import { ProductActions as ExcelActions } from './product-actions';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 import { holdsStock } from '@/lib/stock-levels';
 import { LOW_STOCK_MAX, PRODUCT_TYPE_LABELS, STOCK_STATUS, productTypeLabel, stockStatus } from './stock-status';
 import { ProductPhoto } from '@/components/inventory/product-photo';
@@ -158,6 +160,25 @@ export function ProductTable({ products, stock, canSeeCost, canSeeSellPrice, can
       return (va > vb ? 1 : va < vb ? -1 : 0) * dir;
     });
   }, [scoped, stock, currentView, query, searchText, sort]);
+
+  // Every product the type and search leave, with the columns this role sees.
+  const exportColumns: ExportColumn<Row>[] = [
+    { header: 'نام کالا', value: (p) => p.name },
+    { header: 'SKU', value: (p) => p.sku },
+    { header: 'بارکد', value: (p) => p.barcode },
+    { header: 'نوع', value: (p) => productTypeLabel(p.productType) },
+    ...(stock
+      ? ([
+          { header: 'موجودی', value: (p) => p.total, kind: 'number' },
+          { header: 'قابل فروش', value: (p) => p.sellable, kind: 'number' },
+        ] as ExportColumn<Row>[])
+      : []),
+    ...(canSeeCost ? ([{ header: 'قیمت خرید (تومان)', value: (p) => Number(p.costPrice ?? 0), kind: 'money' }] as ExportColumn<Row>[]) : []),
+    ...(canSeeSellPrice ? ([{ header: 'قیمت فروش (تومان)', value: (p) => Number(p.sellPrice ?? 0), kind: 'money' }] as ExportColumn<Row>[]) : []),
+    ...(canSeeCost ? ([{ header: 'ارزش موجودی (تومان)', value: (p) => Math.round(p.value), kind: 'money' }] as ExportColumn<Row>[]) : []),
+    ...(stock ? ([{ header: 'وضعیت', value: (p) => STOCK_STATUS[stockStatus(p.total)].label }] as ExportColumn<Row>[]) : []),
+    { header: 'شناسهٔ سایت', value: (p) => p.webId },
+  ];
 
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const pageRows = filtered.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE);
@@ -324,6 +345,12 @@ export function ProductTable({ products, stock, canSeeCost, canSeeSellPrice, can
             </button>
           ))}
         <div className="flex-1" />
+        <ExportMenu
+          title="کالاها"
+          subtitle={[type === 'all' ? '' : `نوع: ${productTypeLabel(type)}`, query.trim() ? `جستجو: ${query.trim()}` : ''].filter(Boolean).join(' — ') || undefined}
+          columns={exportColumns}
+          rows={filtered}
+        />
         <div className="relative w-full sm:w-72">
           <Search className="pointer-events-none absolute start-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input

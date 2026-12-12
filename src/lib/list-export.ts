@@ -37,7 +37,8 @@ const today = () => toLatinDigits(formatJalaliDate(new Date())).replace(/\//g, '
 
 export function exportFileName(list: Pick<ListExport<unknown>, 'title' | 'fileName'>): string {
   const base = list.fileName || `${list.title}-${today()}`;
-  return base.replace(/[\\/:*?"<>|\s]+/g, '-');
+  // Browsers turn a zero-width non-joiner in a file name into «_»: drop it (فرصت‌های → فرصتهای).
+  return base.replace(/\u200c/g, '').replace(/[\\/:*?"<>|\s]+/g, '-');
 }
 
 function isDate(value: ExportCell): value is Date {

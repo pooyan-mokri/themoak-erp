@@ -112,6 +112,7 @@ export function UserList({ users }: UserListProps) {
               key: 'email',
               label: 'ایمیل و موبایل',
               sortable: true,
+              exportValue: (user) => [user.email, user.phone].filter(Boolean).join(' — '),
               render: (user) => (
                 <span className="block font-mono text-[12.5px] leading-5" dir="ltr" style={{ textAlign: 'end' }}>
                   <span className="block text-muted-foreground">{user.email}</span>
@@ -123,12 +124,14 @@ export function UserList({ users }: UserListProps) {
               key: 'role',
               label: 'نقش',
               sortable: true,
+              exportValue: (user) => ROLE_LABELS[user.role as Role] ?? user.role,
               render: (user) => getRoleBadge(user.role as Role),
             },
             {
               key: 'isActive',
               label: 'وضعیت',
               sortable: true,
+              exportValue: (user) => (user.isActive ? 'فعال' : 'غیرفعال'),
               render: (user) =>
                 user.isActive ? <Badge variant="success">فعال</Badge> : <Badge variant="secondary">غیرفعال</Badge>,
             },
@@ -136,12 +139,14 @@ export function UserList({ users }: UserListProps) {
               key: 'createdAt',
               label: 'تاریخ عضویت',
               sortable: true,
+              exportKind: 'date',
               render: (user) => <span className="font-mono text-[12px] text-muted-foreground">{formatJalaliDate(user.createdAt)}</span>,
             },
             {
               key: 'actions',
               label: 'عملیات',
               sortable: false,
+              noExport: true,
               className: 'text-end',
               render: (user) => (
                 <div className="flex items-center justify-end gap-1">
@@ -202,6 +207,7 @@ export function UserList({ users }: UserListProps) {
           defaultSort={{ key: 'createdAt', direction: 'desc' }}
           pageSize={15}
           emptyMessage="هیچ کاربری یافت نشد."
+          exportTitle="کاربران"
         />
       </SettingsPanel>
 

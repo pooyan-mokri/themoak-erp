@@ -4,6 +4,8 @@ import { useState } from 'react';
 import { SectionCard } from '@/components/dashboard/section-card';
 import { formatJalaliDate } from '@/lib/date-utils';
 import { cn } from '@/lib/utils';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 
 /** A sale or a purchase line of this product (getProductMovementHistory). */
 interface Movement {
@@ -31,6 +33,8 @@ interface MovementHistoryProps {
   movements: Movement[];
   /** Absent when the stock ledger could not be read. */
   warehouseMovements?: WarehouseMovement[];
+  /** For the export's subtitle. */
+  productName?: string;
 }
 
 const fa = (n: number) => new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 0 }).format(n);
@@ -75,8 +79,25 @@ function where(m: WarehouseMovement) {
   return '—';
 }
 
+const ledgerColumns: ExportColumn<WarehouseMovement>[] = [
+  { header: 'تاریخ', value: (m) => m.dateFormatted },
+  { header: 'نوع', value: (m) => MOVEMENT_TYPES[m.type] ?? m.type },
+  { header: 'انبار', value: (m) => where(m) },
+  // Signed as on screen: a receipt adds, a sale takes, a transfer only moves.
+  { header: 'تعداد', value: (m) => (m.to ? m.quantity : -m.quantity), kind: 'number' },
+  { header: 'شرح', value: (m) => m.note },
+];
+
+const orderColumns: ExportColumn<Movement>[] = [
+  { header: 'تاریخ', value: (m) => m.dateFormatted || formatJalaliDate(m.date, 'jYYYY/jMM/jDD HH:mm') },
+  { header: 'نوع', value: (m) => (m.type === 'SALE' ? 'فروش' : 'خرید') },
+  { header: 'تعداد', value: (m) => m.quantity, kind: 'number' },
+  { header: 'مرجع', value: (m) => (m.reference === 'Walk-in' ? 'مشتری عمومی' : m.reference) },
+  { header: 'وضعیت', value: (m) => STATUSES[m.status]?.label ?? m.status },
+];
+
 /** The product's history in two views: the stock ledger by warehouse, and its sale and purchase lines. */
-export function MovementHistory({ movements, warehouseMovements }: MovementHistoryProps) {
+export function MovementHistory({ movements, warehouseMovements, productName }: MovementHistoryProps) {
   const hasLedger = warehouseMovements !== undefined;
   const [tab, setTab] = useState<'stock' | 'orders'>(hasLedger ? 'stock' : 'orders');
 
@@ -90,24 +111,31 @@ export function MovementHistory({ movements, warehouseMovements }: MovementHisto
       title="تاریخچه حرکت‌ها"
       count={tab === 'stock' ? 'آخرین ۵۰' : 'آخرین ۲۰'}
       aside={
-        <div className="flex items-center border-b" role="tablist">
-          {tabs.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              role="tab"
-              aria-selected={tab === t.id}
-              onClick={() => setTab(t.id)}
-              className={cn(
-                '-mb-px h-8 border-b-2 px-2.5 text-[12.5px] transition-colors duration-150',
-                tab === t.id ? 'border-brand font-medium text-brand' : 'border-transparent text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {t.label}
-              <span className="ms-1 font-mono text-[11px] opacity-70">{fa(t.count)}</span>
-            </button>
-          ))}
-        </div>
+        <>
+          <div className="flex items-center border-b" role="tablist">
+            {tabs.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={tab === t.id}
+                onClick={() => setTab(t.id)}
+                className={cn(
+                  '-mb-px h-8 border-b-2 px-2.5 text-[12.5px] transition-colors duration-150',
+                  tab === t.id ? 'border-brand font-medium text-brand' : 'border-transparent text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {t.label}
+                <span className="ms-1 font-mono text-[11px] opacity-70">{fa(t.count)}</span>
+              </button>
+            ))}
+          </div>
+          {tab === 'stock' && hasLedger ? (
+            <ExportMenu title="حرکت‌های انبار" subtitle={productName} columns={ledgerColumns} rows={warehouseMovements} />
+          ) : (
+            <ExportMenu title="فروش و خرید" subtitle={productName} columns={orderColumns} rows={movements} />
+          )}
+        </>
       }
     >
       {tab === 'stock' && hasLedger ? (

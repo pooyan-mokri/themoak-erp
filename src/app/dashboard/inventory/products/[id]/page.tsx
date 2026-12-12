@@ -108,7 +108,7 @@ export default async function ProductDetailPage({ params: paramsPromise }: { par
 
       <div className="grid items-start gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
-          <StockBreakdownTable breakdown={stockBreakdownData} />
+          <StockBreakdownTable breakdown={stockBreakdownData} productName={product.name} />
           {/* Sales Chart */}
           {salesHistoryData.length > 0 && (
             <ProductSalesChart salesHistory={salesHistoryData} />
@@ -120,7 +120,7 @@ export default async function ProductDetailPage({ params: paramsPromise }: { par
         </div>
       </div>
 
-      <MovementHistory movements={movementHistoryData} warehouseMovements={warehouseMovementsData} />
+      <MovementHistory movements={movementHistoryData} warehouseMovements={warehouseMovementsData} productName={product.name} />
     </div>
     );
   } catch (error) {
