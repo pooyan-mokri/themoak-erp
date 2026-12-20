@@ -41,10 +41,11 @@ export type InvoiceSource = {
   customerCredit: number;
   items: InvoiceSourceItem[];
   /**
-   * VAT on the share paid with Snapp Pay (src/lib/snapppay.ts), with its rate:
-   * on top of the price, and paid with it through Snapp Pay.
+   * VAT on top of the price, with its rate: on the share paid with Snapp Pay
+   * (src/lib/snapppay.ts), paid with it, or on a website sale
+   * (src/lib/site-vat.ts), paid as far as `paid` says (all of it when absent).
    */
-  vat?: { amount: number; rate: number };
+  vat?: { amount: number; rate: number; paid?: number };
   /**
    * Snapp Pay's deductions the customer paid on top of the price
    * (src/lib/snapppay.ts), before VAT: the VAT is on the price and this.
@@ -190,10 +191,19 @@ export function buildInvoice(source: InvoiceSource): InvoiceBill {
     });
   }
   const extra = snappFee + vat;
+  // A website sale recorded unpaid has not paid its VAT either: it is still owed.
+  const vatPaid = vat > 0 ? Math.min(vat, Math.max(0, source.vat!.paid ?? vat)) : 0;
+  const paidExtra = snappFee + vatPaid;
+  let { remaining, credit } = totals;
+  if (vat - vatPaid > 0) {
+    const over = credit - remaining - (vat - vatPaid);
+    remaining = over < 0 ? -over : 0;
+    credit = over > 0 ? over : 0;
+  }
   rows.push({ key: 'net', label: 'مبلغ قابل پرداخت', amount: totals.net + extra, strong: true });
-  rows.push({ key: 'paid', label: 'پرداخت‌شده', amount: totals.paid + extra });
-  if (totals.credit > 0) rows.push({ key: 'credit', label: 'بستانکار', amount: totals.credit, strong: true });
-  else rows.push({ key: 'remaining', label: 'باقی‌مانده', amount: totals.remaining, strong: true });
+  rows.push({ key: 'paid', label: 'پرداخت‌شده', amount: totals.paid + paidExtra });
+  if (credit > 0) rows.push({ key: 'credit', label: 'بستانکار', amount: credit, strong: true });
+  else rows.push({ key: 'remaining', label: 'باقی‌مانده', amount: remaining, strong: true });
   if (source.customerCredit > 0) {
     rows.push({ key: 'customerCredit', label: 'اعتبار فعلی مشتری', amount: source.customerCredit });
   }
@@ -208,9 +218,9 @@ export function buildInvoice(source: InvoiceSource): InvoiceBill {
     snappFee,
     vat,
     net: totals.net + extra,
-    paid: totals.paid + extra,
-    remaining: totals.remaining,
-    credit: totals.credit,
+    paid: totals.paid + paidExtra,
+    remaining,
+    credit,
     customerCredit: source.customerCredit,
     rows,
   };

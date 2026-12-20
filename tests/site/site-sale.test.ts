@@ -9,6 +9,12 @@ import { normalizeMobile } from '@/lib/site-sale';
 import { SITE_UNKNOWN_SKU, TAG_NEEDS_REVIEW, TAG_STOCK_SHORTAGE, readSiteOrderData } from '@/lib/site-sale-data';
 import { balanceEffect } from '@/lib/balance-reconciliation';
 import { getCustomersWithDebt } from '@/actions/customer';
+import { getOrder } from '@/actions/sales';
+import { getProfitAndLoss } from '@/actions/reporting';
+import { getBalanceSheet } from '@/actions/reports';
+import { getSitePaymentsToReview, recordSiteOrderReceipt, recordSiteOrderRefund } from '@/actions/site-review';
+import { loadInvoiceData } from '@/lib/invoice-data';
+import { SALES_VAT_CATEGORY } from '@/lib/profit-rows';
 
 const TOKEN = 'site-sale-test-token';
 const OPENING = 1_000_000;
@@ -777,5 +783,268 @@ test('an issued invoice follows website refunds and is cancelled with the sale',
   invoice = await prisma.invoice.findUniqueOrThrow({ where: { orderId: sold.id } });
   assert.equal(invoice.status, 'CANCELLED');
   assert.equal((await orderOf(body.reference)).status, 'CANCELLED');
+  await assertBooksBalance();
+});
+
+// ── VAT (src/lib/site-vat.ts) ────────────────────────────────────────────────
+// RAW 18,500,000 less a 500,000 discount is 18,000,000 of goods; 10% VAT on it
+// is 1,800,000; with the 450,000 freight (no VAT) the customer pays 20,250,000.
+const VAT = 1_800_000;
+const VAT_TOTAL = 20_250_000;
+const vatSale = (overrides: Record<string, unknown> = {}) =>
+  saleBody({
+    discount: 500_000,
+    coupon: 'YALDA',
+    vat: VAT,
+    total: VAT_TOTAL,
+    payment: { amount: VAT_TOTAL },
+    ...overrides,
+  });
+
+/** The order's money rows, its cost of goods left out: [type, category, Toman], oldest first. */
+async function moneyRows(orderId: string) {
+  const rows = await prisma.transaction.findMany({
+    where: { orderId, NOT: { category: 'COGS' } },
+    orderBy: [{ date: 'asc' }, { createdAt: 'asc' }],
+  });
+  return rows.map((row: any) => [row.type, row.category, Number(row.amountInToman)]);
+}
+
+async function vatReversed(orderId: string) {
+  const rows = await prisma.transaction.findMany({ where: { orderId, category: SALES_VAT_CATEGORY, type: 'EXPENSE' } });
+  return rows.reduce((sum: number, row: any) => sum + Number(row.amountInToman), 0);
+}
+
+test('a sale with VAT that adds up books the VAT apart: owed to the tax office, out of the price and the profit', async () => {
+  const body = vatSale();
+  const res = await sell(body);
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  const order = await orderOf(body.reference);
+
+  assert.deepEqual(order.tags, ['website'], 'it adds up: not flagged');
+  assert.equal(order.paymentStatus, 'PAID');
+  // The order's figures leave the VAT out: goods and freight, and what was paid for them.
+  assert.equal(Number(order.totalAmount), 18_500_000 + 450_000);
+  assert.equal(Number(order.discount), 500_000);
+  assert.equal(Number(order.paidAmount), 18_450_000);
+  assert.deepEqual(await moneyRows(order.id), [
+    ['INCOME', 'Sales', 18_450_000],
+    ['INCOME', SALES_VAT_CATEGORY, VAT],
+  ]);
+  assert.equal(order.transaction?.category, 'Sales');
+  assert.equal(readSiteOrderData(order.siteData)?.vat, VAT);
+  assert.equal(await balance(), OPENING + VAT_TOTAL);
+  await assertBooksBalance();
+
+  // Profit sees the sale without its VAT; the balance sheet owes the VAT.
+  const pl = await getProfitAndLoss();
+  assert.equal(pl.totalIncome, 18_450_000);
+  const sheet = await getBalanceSheet(new Date());
+  assert.equal(sheet.liabilities.vatPayable, VAT);
+  assert.equal(sheet.assets.accountsReceivable, 0);
+  assert.equal(await debtOf(order.customerId as string), 0);
+
+  // The order page counts only the sale's payment as received.
+  const view = await getOrder(order.id);
+  assert.deepEqual(view?.received.map((row: any) => row.amountInToman), [18_450_000]);
+
+  // The invoice shows the VAT on top, as Snapp Pay's: the customer's whole payment, nothing owed.
+  const bill = (await loadInvoiceData(order.id))!.bill;
+  assert.equal(bill.vat, VAT);
+  const vatRow = bill.rows.find((row) => row.key === 'vat');
+  assert.equal(vatRow?.label, 'مالیات بر ارزش افزوده ۱۰٪');
+  assert.equal(bill.net, VAT_TOTAL);
+  assert.equal(bill.paid, VAT_TOTAL);
+  assert.equal(bill.remaining, 0);
+  assert.equal(bill.credit, 0);
+});
+
+test('a sale whose VAT does not add up is flagged; a malformed vat is refused; a null one is none', async () => {
+  const off = vatSale({ vat: 1_700_000 });
+  await sell(off);
+  const flagged = await orderOf(off.reference);
+  assert.ok(flagged.tags.includes(TAG_NEEDS_REVIEW));
+  assert.ok(
+    readSiteOrderData(flagged.siteData)?.review.some((reason) => reason.includes('مالیات بر ارزش افزوده')),
+    JSON.stringify(readSiteOrderData(flagged.siteData)?.review),
+  );
+  // What it books still adds up to what was paid.
+  assert.deepEqual(await moneyRows(flagged.id), [
+    ['INCOME', 'Sales', VAT_TOTAL - 1_700_000],
+    ['INCOME', SALES_VAT_CATEGORY, 1_700_000],
+  ]);
+  await assertBooksBalance();
+
+  for (const vat of [-1, '1800000', 1e16]) {
+    const res = await sell(vatSale({ vat }));
+    assert.equal(res.status, 422, String(vat));
+    assert.match(res.body.error, /vat/);
+  }
+
+  const none = saleBody({ vat: null });
+  assert.equal((await sell(none)).status, 200);
+  const plain = await orderOf(none.reference);
+  assert.ok(!plain.tags.includes(TAG_NEEDS_REVIEW));
+  assert.deepEqual(await moneyRows(plain.id), [['INCOME', 'Sales', 18_950_000]]);
+});
+
+test('an old sale without vat books exactly as before: no VAT row, no VAT on the invoice', async () => {
+  const body = saleBody();
+  delete body.vat;
+  await sell(body);
+  const order = await orderOf(body.reference);
+  assert.deepEqual(order.tags, ['website']);
+  assert.equal(Number(order.totalAmount), 18_950_000);
+  assert.equal(Number(order.paidAmount), 18_950_000);
+  assert.deepEqual(await moneyRows(order.id), [['INCOME', 'Sales', 18_950_000]]);
+  assert.ok(!('vat' in (readSiteOrderData(order.siteData) as object)));
+  const bill = (await loadInvoiceData(order.id))!.bill;
+  assert.equal(bill.vat, 0);
+  assert.ok(!bill.rows.some((row) => row.key === 'vat'));
+
+  await status({ status: 'refunded', reference: body.reference, amount: 5_000_000, refundId: 'r1' });
+  assert.deepEqual((await moneyRows(order.id)).slice(1), [['EXPENSE', 'Return', 5_000_000]]);
+  const after = await orderOf(body.reference);
+  assert.equal(Number(after.totalAmount), 13_950_000);
+  assert.equal(Number(after.paidAmount), 13_950_000);
+  assert.ok(!('vatRefunded' in (readSiteOrderData(after.siteData) as object)));
+  await assertBooksBalance();
+});
+
+test('refunds take the VAT back in proportion, the last one all that is left, and the invoice follows', async () => {
+  const body = vatSale();
+  await sell(body);
+  const sold = await orderOf(body.reference);
+  await prisma.invoice.create({
+    data: {
+      invoiceNumber: 'INV-VAT-1',
+      orderId: sold.id,
+      customerId: sold.customerId as string,
+      dueDate: new Date('2030-01-01T00:00:00.000Z'),
+      subtotal: 18_950_000,
+      total: VAT_TOTAL,
+      paidAmount: VAT_TOTAL,
+      status: 'PAID',
+    },
+  });
+
+  // 5,000,000 of 20,250,000: its VAT share is 1,800,000 × 5,000,000 / 20,250,000 = 444,444.
+  await status({ status: 'refunded', reference: body.reference, amount: 5_000_000, refundId: 'r1' });
+  let order = await orderOf(body.reference);
+  assert.deepEqual((await moneyRows(order.id)).slice(2), [
+    ['EXPENSE', 'Return', 5_000_000 - 444_444],
+    ['EXPENSE', SALES_VAT_CATEGORY, 444_444],
+  ]);
+  assert.equal(Number(order.paidAmount), 18_450_000 - 4_555_556);
+  assert.equal(Number(order.totalAmount), 18_950_000 - 4_555_556);
+  assert.equal(order.paymentStatus, 'PAID');
+  assert.equal(order.status, 'COMPLETED');
+  assert.equal(readSiteOrderData(order.siteData)?.vatRefunded, 444_444);
+  assert.equal(order.siteRefunds[0].transactionId, order.transaction ? (await prisma.transaction.findFirstOrThrow({ where: { orderId: order.id, category: 'Return' } })).id : null);
+  assert.equal((await getBalanceSheet(new Date())).liabilities.vatPayable, VAT - 444_444);
+  let invoice = await prisma.invoice.findUniqueOrThrow({ where: { orderId: sold.id } });
+  assert.deepEqual(
+    [Number(invoice.subtotal), Number(invoice.tax), Number(invoice.total), Number(invoice.paidAmount), invoice.status],
+    [14_394_444, VAT - 444_444, VAT_TOTAL - 5_000_000, VAT_TOTAL - 5_000_000, 'PAID'],
+  );
+  let bill = (await loadInvoiceData(sold.id))!.bill;
+  assert.equal(bill.vat, VAT - 444_444);
+  assert.equal(bill.siteRefunded, 5_000_000 - 444_444);
+  assert.equal(bill.net, VAT_TOTAL - 5_000_000);
+  assert.equal(bill.remaining, 0);
+  // The money rows add up: goods + freight − refund − discount + VAT.
+  assert.equal(bill.goodsTotal + bill.freight - bill.siteRefunded - bill.discount + bill.vat, bill.net);
+
+  // Two refunds that do not divide evenly, then the rest: the VAT comes back exactly, never more.
+  await status({ status: 'refunded', reference: body.reference, amount: 7_000_001, refundId: 'r2' });
+  await status({ status: 'refunded', reference: body.reference, amount: 3_333_333, refundId: 'r3' });
+  assert.ok((await vatReversed(sold.id)) < VAT);
+  await status({ status: 'refunded', reference: body.reference, amount: VAT_TOTAL - 5_000_000 - 7_000_001 - 3_333_333, refundId: 'r4' });
+  order = await orderOf(body.reference);
+  assert.equal(await vatReversed(sold.id), VAT);
+  assert.equal(readSiteOrderData(order.siteData)?.vatRefunded, VAT);
+  assert.equal(order.status, 'CANCELLED');
+  assert.equal(Number(order.paidAmount), 0);
+  assert.equal((await getBalanceSheet(new Date())).liabilities.vatPayable, 0);
+  assert.equal(await balance(), OPENING);
+  invoice = await prisma.invoice.findUniqueOrThrow({ where: { orderId: sold.id } });
+  assert.equal(invoice.status, 'CANCELLED');
+  assert.equal(Number(invoice.tax), 0);
+  bill = (await loadInvoiceData(sold.id))!.bill;
+  assert.equal(bill.vat, 0);
+  await assertBooksBalance();
+});
+
+test('a full refund at cancel takes the VAT back with the sale', async () => {
+  const body = vatSale();
+  await sell(body);
+  await status({ status: 'cancelled', reference: body.reference, amount: VAT_TOTAL, restock: true });
+  const order = await orderOf(body.reference);
+  assert.equal(order.status, 'CANCELLED');
+  assert.deepEqual((await moneyRows(order.id)).slice(2), [
+    ['EXPENSE', 'Return', 18_450_000],
+    ['EXPENSE', SALES_VAT_CATEGORY, VAT],
+  ]);
+  assert.equal(Number(order.paidAmount), 0);
+  assert.equal(Number(order.totalAmount), Number(order.discount));
+  assert.ok(!order.tags.includes(TAG_NEEDS_REVIEW), JSON.stringify(readSiteOrderData(order.siteData)?.review));
+  assert.equal(await balance(), OPENING);
+  assert.equal((await getBalanceSheet(new Date())).liabilities.vatPayable, 0);
+  await assertBooksBalance();
+});
+
+test('the money review counts the VAT: a cancel without a refund holds it, an admin refund takes it back', async () => {
+  const body = vatSale();
+  await sell(body);
+  await status({ status: 'cancelled', reference: body.reference });
+  let order = await orderOf(body.reference);
+  assert.ok(
+    readSiteOrderData(order.siteData)?.review.some((reason) => reason.includes(VAT_TOTAL.toLocaleString('fa-IR'))),
+    'the warning names all the money still held, VAT included',
+  );
+  const [row] = await getSitePaymentsToReview();
+  assert.equal(row.id, order.id);
+  assert.equal(row.amounts?.held, VAT_TOTAL);
+
+  const result = await recordSiteOrderRefund({ orderId: order.id, accountId: world.account.id, amount: VAT_TOTAL, note: 'برگشت دستی' });
+  assert.equal(result.success, true, result.message);
+  order = await orderOf(body.reference);
+  assert.deepEqual((await moneyRows(order.id)).slice(2).map((r) => [r[0], r[1], r[2]]), [
+    ['EXPENSE', 'Return', 18_450_000],
+    ['EXPENSE', SALES_VAT_CATEGORY, VAT],
+  ]);
+  assert.equal(Number(order.paidAmount), 0);
+  assert.equal((await getBalanceSheet(new Date())).liabilities.vatPayable, 0);
+  assert.equal(await balance(), OPENING);
+  await assertBooksBalance();
+});
+
+test('a VAT sale recorded unpaid books no VAT, owes it, and a receipt recorded later books it apart', async () => {
+  const body = vatSale({ payment: { trackId: null } });
+  await sell(body);
+  let order = await orderOf(body.reference);
+  assert.equal(Number(order.paidAmount), 0);
+  assert.deepEqual(await moneyRows(order.id), []);
+  let bill = (await loadInvoiceData(order.id))!.bill;
+  assert.equal(bill.vat, VAT);
+  assert.equal(bill.net, VAT_TOTAL);
+  assert.equal(bill.paid, 0);
+  assert.equal(bill.remaining, VAT_TOTAL);
+  const [row] = await getSitePaymentsToReview();
+  assert.equal(row.amounts?.owed, VAT_TOTAL);
+
+  const result = await recordSiteOrderReceipt({ orderId: order.id, accountId: world.account.id, amount: VAT_TOTAL, note: 'رسید بانک' });
+  assert.equal(result.success, true, result.message);
+  order = await orderOf(body.reference);
+  assert.deepEqual(await moneyRows(order.id), [
+    ['INCOME', 'Sales', 18_450_000],
+    ['INCOME', SALES_VAT_CATEGORY, VAT],
+  ]);
+  assert.equal(Number(order.paidAmount), 18_450_000);
+  assert.equal(order.paymentStatus, 'PAID');
+  bill = (await loadInvoiceData(order.id))!.bill;
+  assert.equal(bill.paid, VAT_TOTAL);
+  assert.equal(bill.remaining, 0);
+  assert.equal((await getBalanceSheet(new Date())).liabilities.vatPayable, VAT);
   await assertBooksBalance();
 });

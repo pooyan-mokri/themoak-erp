@@ -17,6 +17,7 @@ import { restoreOrderItemStock } from '@/lib/restore-warehouse';
 import { balanceEffect } from '@/lib/balance-reconciliation';
 import { bankCheckLock } from '@/lib/bank-check-lock';
 import { WEBSITE_ORDER_LOCKED, readSiteOrderData } from '@/lib/site-sale-data';
+import { isVatRow } from '@/lib/site-vat';
 import { kickSiteHook } from '@/lib/site-hook';
 import { checkPermission, getCurrentRole, hasPermission, requirePermission } from '@/lib/access';
 import {
@@ -678,8 +679,9 @@ function cancelBlocker(
 ): string | null {
   const moving = rows.filter(movesBalance);
   // Credit the customer spent on the order counts as paid, with no money row.
-  // A Snapp Pay sale's VAT and commission rows are not payments (src/lib/snapppay.ts).
-  const linked = moving.filter((row) => !isSnappPayFeeRow(row)).reduce((sum, row) => {
+  // A Snapp Pay sale's VAT and commission rows are not payments (src/lib/snapppay.ts),
+  // nor is a website sale's VAT (src/lib/site-vat.ts).
+  const linked = moving.filter((row) => !isSnappPayFeeRow(row) && !isVatRow(row)).reduce((sum, row) => {
     const toman = Number(row.amountInToman ?? row.amount);
     return sum + (row.type === 'INCOME' ? toman : row.type === 'EXPENSE' ? -toman : 0);
   }, creditSpent);

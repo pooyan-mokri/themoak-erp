@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { formatJalaliDateTime } from '@/lib/date-utils';
-import { TAG_NEEDS_REVIEW, formatShipTo, type SiteOrderData } from '@/lib/site-sale-data';
+import { TAG_NEEDS_REVIEW, formatShipTo, siteVatRate, type SiteOrderData } from '@/lib/site-sale-data';
 
 export type SiteRefundRow = { refundId: string; amount: number; at: Date | string };
 
@@ -43,6 +43,9 @@ export function SiteOrderCard({ reference, data, refunds }: SiteOrderCardProps) 
   const address = formatShipTo(data?.shipTo);
   const shipping = data?.shipping;
   const payment = data?.payment;
+  // VAT inside the payment, its own line as on the invoice (src/lib/site-vat.ts).
+  const vat = data?.vat ?? 0;
+  const vatRefunded = data?.vatRefunded ?? 0;
   const freight = shipping?.free ? 'رایگان' : shipping?.freight != null ? toman(shipping.freight) : null;
   const trackingCode =
     [...history].reverse().find((event) => event.trackingCode)?.trackingCode ?? shipping?.trackingCode ?? null;
@@ -102,6 +105,12 @@ export function SiteOrderCard({ reference, data, refunds }: SiteOrderCardProps) 
             )}
             {payment.paidAt && <Row label="زمان پرداخت">{formatJalaliDateTime(payment.paidAt)}</Row>}
             <Row label="مبلغ">{toman(payment.amount)}</Row>
+            {vat > 0 && data && (
+              <Row label={`مالیات بر ارزش افزوده ${siteVatRate(data).toLocaleString('fa-IR')}٪`}>
+                {toman(vat)}
+                {vatRefunded > 0 && ` (برگشت با بازپرداخت: ${toman(vatRefunded)})`}
+              </Row>
+            )}
           </div>
         )}
 

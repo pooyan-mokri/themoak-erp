@@ -30,6 +30,8 @@ import { syncInvoiceWithOrder } from '@/lib/sales-records';
 import { holdOpenAudits } from '@/lib/audit-stock-lock';
 import { bookSaleCogs, reverseCogs } from '@/lib/cogs';
 import { entryDateProblem } from '@/lib/entry-date';
+import { SALES_VAT_CATEGORY } from '@/lib/profit-rows';
+import { siteVatLeft, vatHeldOn, vatShare } from '@/lib/site-vat';
 
 export type SiteSaleResult = { status: 200 | 422; body: Record<string, unknown> };
 
@@ -159,6 +161,8 @@ type SaleInput = {
   discount: number;
   coupon: string | null;
   total: number;
+  /** VAT inside total (src/lib/site-vat.ts); 0 when absent. */
+  vat: number;
   payment: {
     gateway: string | null;
     trackId: string | null;
@@ -210,8 +214,9 @@ function parseSale(body: Record<string, unknown>, reference: string): SaleInput 
   const total = money(body.total);
   const discount = money(body.discount);
   const subtotal = money(body.subtotal);
-  if (total == null || discount === undefined || subtotal === undefined) {
-    return `total الزامی است، و total، subtotal و discount باید ${AMOUNT_RULE} باشند.`;
+  const vat = money(body.vat);
+  if (total == null || discount === undefined || subtotal === undefined || vat === undefined) {
+    return `total الزامی است، و total، subtotal، discount و vat باید ${AMOUNT_RULE} باشند.`;
   }
   const payment = record(body.payment);
   const paid = money(payment?.amount);
@@ -261,6 +266,7 @@ function parseSale(body: Record<string, unknown>, reference: string): SaleInput 
     discount: discount ?? 0,
     coupon: text(body.coupon),
     total,
+    vat: vat ?? 0,
     payment: {
       gateway: text(payment.gateway),
       trackId: ident(payment.trackId),
@@ -443,11 +449,15 @@ async function recordSale(
 
   // The site's numbers are taken as they are; a mismatch is only flagged.
   const freightCharged = input.shipping?.free ? 0 : input.shipping?.freight ?? 0;
-  if (input.subtotal !== null && input.subtotal - input.discount + freightCharged !== input.total) {
-    review.push('جمع اقلام منهای تخفیف به‌علاوهٔ هزینهٔ ارسال با جمع سفارش نمی‌خواند.');
+  if (input.subtotal !== null && input.subtotal - input.discount + freightCharged + input.vat !== input.total) {
+    review.push(
+      input.vat > 0
+        ? 'جمع اقلام منهای تخفیف به‌علاوهٔ هزینهٔ ارسال و مالیات بر ارزش افزوده با جمع سفارش نمی‌خواند.'
+        : 'جمع اقلام منهای تخفیف به‌علاوهٔ هزینهٔ ارسال با جمع سفارش نمی‌خواند.',
+    );
   }
   const linesTotal = input.lines.reduce((sum, line) => sum + line.unitPrice * line.quantity, 0);
-  if (linesTotal !== (input.subtotal ?? input.total + input.discount - freightCharged)) {
+  if (linesTotal !== (input.subtotal ?? input.total + input.discount - freightCharged - input.vat)) {
     review.push('جمع قیمت اقلام (قیمت واحد × تعداد) با جمع اقلام سفارش نمی‌خواند.');
   }
   if (claimed !== input.total) {
@@ -455,29 +465,41 @@ async function recordSale(
   }
   if (review.length > 0) tags.add(TAG_NEEDS_REVIEW);
 
+  // The VAT the customer paid is not the sale's: its own row, owed to the tax
+  // office, and left out of what the order says was paid (src/lib/site-vat.ts).
+  const vatPaid = Math.min(input.vat, paid);
+  const goodsPaid = paid - vatPaid;
   let transactionId: string | undefined;
+  const moneyRowIds: string[] = [];
   if (account) {
-    const { amount, rate } = await inAccountCurrency(tx, account, paid);
-    const income = await tx.transaction.create({
-      data: {
-        type: 'INCOME',
-        category: 'Sales',
-        accountId: account.id,
-        amount: new Prisma.Decimal(amount),
-        currency: account.currency,
-        rateSnapshot: new Prisma.Decimal(rate),
-        amountInToman: new Prisma.Decimal(paid),
-        customerId,
-        date: input.issuedAt,
-        description: `فروش سایت ${input.reference}`,
-        tags: ['website'],
-      },
-    });
-    transactionId = income.id;
-    await tx.account.update({
-      where: { id: account.id },
-      data: { balance: { increment: new Prisma.Decimal(amount) } },
-    });
+    const book = async (category: string, toman: number, description: string) => {
+      const { amount, rate } = await inAccountCurrency(tx, account, toman);
+      const row = await tx.transaction.create({
+        data: {
+          type: 'INCOME',
+          category,
+          accountId: account.id,
+          amount: new Prisma.Decimal(amount),
+          currency: account.currency,
+          rateSnapshot: new Prisma.Decimal(rate),
+          amountInToman: new Prisma.Decimal(toman),
+          customerId,
+          date: input.issuedAt,
+          description,
+          tags: ['website'],
+        },
+      });
+      moneyRowIds.push(row.id);
+      await tx.account.update({
+        where: { id: account.id },
+        data: { balance: { increment: new Prisma.Decimal(amount) } },
+      });
+      return row.id as string;
+    };
+    transactionId = await book('Sales', goodsPaid, `فروش سایت ${input.reference}`);
+    if (vatPaid > 0) {
+      await book(SALES_VAT_CATEGORY, vatPaid, `مالیات بر ارزش افزوده فروش سایت ${input.reference}`);
+    }
   }
 
   const siteData: SiteOrderData = {
@@ -491,6 +513,7 @@ async function recordSale(
     discount: input.discount,
     coupon: input.coupon,
     total: input.total,
+    ...(input.vat > 0 ? { vat: input.vat } : {}),
     unknownLines,
     history: [],
     review,
@@ -499,15 +522,15 @@ async function recordSale(
     data: {
       customerId,
       // Gross before discount, the POS convention, so totalAmount - discount is
-      // what the customer paid. Freight is part of the sale.
-      totalAmount: input.total + input.discount,
+      // what the customer paid for the sale. Freight is part of the sale; VAT is not.
+      totalAmount: input.total - input.vat + input.discount,
       discount: input.discount,
-      paidAmount: paid,
-      paymentStatus: paymentStatusFor(input.total, paid),
+      paidAmount: goodsPaid,
+      paymentStatus: paymentStatusFor(input.total - input.vat, goodsPaid),
       status: 'COMPLETED',
       transactionId,
-      // The income row points back at its order (Transaction.orderId).
-      moneyRows: transactionId ? { connect: [{ id: transactionId }] } : undefined,
+      // The income rows point back at their order (Transaction.orderId).
+      moneyRows: moneyRowIds.length ? { connect: moneyRowIds.map((id) => ({ id })) } : undefined,
       createdAt: input.issuedAt,
       tags: Array.from(tags),
       siteReference: input.reference,
@@ -699,6 +722,10 @@ async function applyStatus(tx: any, change: StatusChange): Promise<SiteSaleResul
   let status: string = order.status;
   const refundedBefore = order.siteRefunds.reduce((sum: number, r: any) => sum + Number(r.amount), 0);
   let refundedNow = 0;
+  // The VAT on the order and the VAT the ERP holds of it (src/lib/site-vat.ts).
+  const vatLeft = siteVatLeft(data);
+  let vatHeld = (data.vat ?? 0) > 0 ? await vatHeldOn(tx, order.id) : 0;
+  let vatRefundedNow = 0;
 
   // Each refund the site reports is booked once, and never beyond what was paid.
   const alreadyBooked =
@@ -719,43 +746,65 @@ async function applyStatus(tx: any, change: StatusChange): Promise<SiteSaleResul
         `بازپرداخت ${fa(change.refund)} تومان از ماندهٔ پرداخت (${fa(remaining)} تومان) بیشتر بود؛ ${fa(refundedNow)} تومان ثبت شد.`,
       );
     }
+    // The refund's VAT share, in proportion to what is left of the payment.
+    vatRefundedNow = vatShare(refundedNow, remaining, vatLeft);
     // Money leaves an account only as far as the ERP holds this order's money:
     // none for a sale recorded unpaid (a test or untraced payment), less once a
-    // refund was already booked in the ERP.
-    const booked = Math.min(refundedNow, paid);
+    // refund was already booked in the ERP. The VAT it holds is part of it.
+    const held = paid + vatHeld;
+    const booked = Math.min(refundedNow, held);
     if (booked < refundedNow) {
       review.push(
         `از بازپرداخت ${fa(refundedNow)} تومانی سایت، ${fa(booked)} تومان از حساب کم شد؛ ERP بیش از این از پول این سفارش را نگه نداشته بود.`,
       );
     }
+    const vatBooked =
+      booked <= 0
+        ? 0
+        : booked >= held
+          ? vatHeld
+          : Math.min(vatHeld, Math.round((vatRefundedNow * booked) / refundedNow));
     let transactionId: string | null = null;
     if (booked > 0) {
       // Out of the account the sale's money went into.
       const account = order.transaction?.account ?? (await paymentAccount(tx));
       if (!account) throw new Error('حساب بازپرداخت سفارش سایت پیدا نشد.');
       await tx.$queryRaw`SELECT id FROM "Account" WHERE id = ${account.id} FOR UPDATE`;
-      const { amount, rate } = await inAccountCurrency(tx, account, booked);
-      const expense = await tx.transaction.create({
-        data: {
-          type: 'EXPENSE',
-          category: 'Return',
-          accountId: account.id,
-          amount: new Prisma.Decimal(amount),
-          currency: account.currency,
-          rateSnapshot: new Prisma.Decimal(rate),
-          amountInToman: new Prisma.Decimal(booked),
-          customerId: order.customerId ?? undefined,
-          orderId: order.id,
-          date: new Date(change.event.at),
-          description: `بازپرداخت سفارش سایت ${reference}`,
-          tags: ['website'],
-        },
-      });
-      transactionId = expense.id;
-      await tx.account.update({
-        where: { id: account.id },
-        data: { balance: { decrement: new Prisma.Decimal(amount) } },
-      });
+      const book = async (category: string, toman: number, description: string) => {
+        const { amount, rate } = await inAccountCurrency(tx, account, toman);
+        const expense = await tx.transaction.create({
+          data: {
+            type: 'EXPENSE',
+            category,
+            accountId: account.id,
+            amount: new Prisma.Decimal(amount),
+            currency: account.currency,
+            rateSnapshot: new Prisma.Decimal(rate),
+            amountInToman: new Prisma.Decimal(toman),
+            customerId: order.customerId ?? undefined,
+            orderId: order.id,
+            date: new Date(change.event.at),
+            description,
+            tags: ['website'],
+          },
+        });
+        await tx.account.update({
+          where: { id: account.id },
+          data: { balance: { decrement: new Prisma.Decimal(amount) } },
+        });
+        return expense.id as string;
+      };
+      if (booked - vatBooked > 0) {
+        transactionId = await book('Return', booked - vatBooked, `بازپرداخت سفارش سایت ${reference}`);
+      }
+      if (vatBooked > 0) {
+        const vatRowId = await book(
+          SALES_VAT_CATEGORY,
+          vatBooked,
+          `برگشت مالیات بر ارزش افزوده فروش سایت ${reference}`,
+        );
+        transactionId ??= vatRowId;
+      }
     }
     await tx.siteRefund.create({
       data: {
@@ -771,8 +820,10 @@ async function applyStatus(tx: any, change: StatusChange): Promise<SiteSaleResul
         `جمع بازپرداخت‌ها در سایت (${fa(change.refundedTotal)} تومان) با ERP (${fa(refundedBefore + refundedNow)} تومان) نمی‌خواند.`,
       );
     }
-    paid -= booked;
-    totalAmount = Math.max(discount, totalAmount - refundedNow);
+    paid -= booked - vatBooked;
+    vatHeld -= vatBooked;
+    // The order's total leaves VAT out, so only the refund's goods share comes off it.
+    totalAmount = Math.max(discount, totalAmount - (refundedNow - vatRefundedNow));
   }
 
   const fullyRefunded = data.payment.amount > 0 && refundedBefore + refundedNow >= data.payment.amount;
@@ -781,9 +832,9 @@ async function applyStatus(tx: any, change: StatusChange): Promise<SiteSaleResul
       status = 'CANCELLED';
       await tx.orderItem.updateMany({ where: { orderId: order.id }, data: { status: 'CANCELLED' } });
     }
-    if (paid > 0) {
+    if (paid + vatHeld > 0) {
       review.push(
-        `سفارش لغو شد ولی ${fa(paid)} تومان از پول آن بازپرداخت نشده است؛ در «بررسی پول سفارش‌های سایت» بازپرداخت یا نگه‌داشتن آن را ثبت کنید.`,
+        `سفارش لغو شد ولی ${fa(paid + vatHeld)} تومان از پول آن بازپرداخت نشده است؛ در «بررسی پول سفارش‌های سایت» بازپرداخت یا نگه‌داشتن آن را ثبت کنید.`,
       );
     }
   }
@@ -860,6 +911,7 @@ async function applyStatus(tx: any, change: StatusChange): Promise<SiteSaleResul
       tags: Array.from(tags),
       siteData: {
         ...data,
+        ...(vatRefundedNow > 0 ? { vatRefunded: (data.vatRefunded ?? 0) + vatRefundedNow } : {}),
         history: isRepeat(data.history, change.event) ? data.history : [...data.history, change.event],
         review: Array.from(new Set([...data.review, ...review])),
       },
