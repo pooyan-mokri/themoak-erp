@@ -1009,7 +1009,7 @@ test('the money review counts the VAT: a cancel without a refund holds it, an ad
   const result = await recordSiteOrderRefund({ orderId: order.id, accountId: world.account.id, amount: VAT_TOTAL, note: 'برگشت دستی' });
   assert.equal(result.success, true, result.message);
   order = await orderOf(body.reference);
-  assert.deepEqual((await moneyRows(order.id)).slice(2).map((r) => [r[0], r[1], r[2]]), [
+  assert.deepEqual((await moneyRows(order.id)).slice(2).map((r: any) => [r[0], r[1], r[2]]), [
     ['EXPENSE', 'Return', 18_450_000],
     ['EXPENSE', SALES_VAT_CATEGORY, VAT],
   ]);
