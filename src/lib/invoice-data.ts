@@ -4,6 +4,7 @@ import { buildInvoice, type InvoiceBill, type InvoiceSourceItem } from '@/lib/in
 import { formatShipTo, readSiteOrderData } from '@/lib/site-sale-data';
 import { creditBalance } from '@/lib/sales-records';
 import { snappPayView, type SnappPayView } from '@/lib/snapppay';
+import { siteVatLeft, siteVatRate, vatHeldOn } from '@/lib/site-vat';
 
 /**
  * Everything a sale's invoice shows, read once for its page and both prints
@@ -82,8 +83,23 @@ export async function loadInvoiceData(orderId: string): Promise<InvoiceData | nu
   const siteData = order.siteReference ? readSiteOrderData(order.siteData) : null;
   const freight =
     siteData?.shipping && siteData.shipping.free !== true ? Number(siteData.shipping.freight || 0) : 0;
+  // A website sale's VAT, on top as Snapp Pay's is: what is left of it after the
+  // site's refunds, paid as far as the ERP holds it (src/lib/site-vat.ts). The
+  // refunds' VAT share comes off the VAT, so the refund row shows the rest.
+  const siteVat =
+    siteData && (siteData.vat ?? 0) > 0
+      ? await (async () => {
+          const held = await vatHeldOn(prisma, order.id);
+          return {
+            amount: order.status === 'CANCELLED' ? held : siteVatLeft(siteData),
+            rate: siteVatRate(siteData),
+            paid: held,
+          };
+        })()
+      : null;
   const siteRefunded = order.siteReference
-    ? order.siteRefunds.reduce((sum: number, refund: any) => sum + Number(refund.amount), 0)
+    ? order.siteRefunds.reduce((sum: number, refund: any) => sum + Number(refund.amount), 0) -
+      (siteData?.vatRefunded ?? 0)
     : 0;
 
   const snappPay = order.snappPay && order.status !== 'CANCELLED' ? snappPayView(order.snappPay) : null;
@@ -98,7 +114,7 @@ export async function loadInvoiceData(orderId: string): Promise<InvoiceData | nu
     commissionRate: orderMoney(order).commissionRate,
     customerCredit: order.customerId ? await creditBalance(prisma, order.customerId) : 0,
     items,
-    vat: snappPay ? { amount: snappPay.vatAmount, rate: snappPay.vatRate } : undefined,
+    vat: snappPay ? { amount: snappPay.vatAmount, rate: snappPay.vatRate } : siteVat ?? undefined,
     snappFee: snappPay?.feeAmount,
   });
 

@@ -86,6 +86,13 @@ export type SiteOrderData = {
   discount: number;
   coupon: string | null;
   total: number;
+  /**
+   * Value added tax on the goods after the discount, inside `total`
+   * (src/lib/site-vat.ts). Absent on orders that had none.
+   */
+  vat?: number;
+  /** The VAT share of the site's refunds so far (src/lib/site-vat.ts). */
+  vatRefunded?: number;
   unknownLines: SiteUnknownLine[];
   history: SiteStatusEvent[];
   /** Why the order carries «نیازمند بررسی», in words a person can act on. */
@@ -117,4 +124,22 @@ export function formatShipTo(shipTo: SiteShipTo | null | undefined): string | nu
     .map((part) => (typeof part === 'string' ? part.trim() : ''))
     .filter(Boolean);
   return parts.length ? parts.join('، ') : null;
+}
+
+// ── VAT (src/lib/site-vat.ts) ────────────────────────────────────────────────
+
+/** The VAT still on a website order: what the site charged less its refunds' share. */
+export function siteVatLeft(data: Pick<SiteOrderData, 'vat' | 'vatRefunded'> | null | undefined): number {
+  return Math.max(0, (data?.vat ?? 0) - (data?.vatRefunded ?? 0));
+}
+
+/**
+ * The VAT rate in percent, two decimals: the VAT over the goods after the
+ * discount (freight carries none).
+ */
+export function siteVatRate(data: Pick<SiteOrderData, 'vat' | 'subtotal' | 'discount' | 'total' | 'shipping'>): number {
+  const vat = data.vat ?? 0;
+  const freight = data.shipping?.free ? 0 : data.shipping?.freight ?? 0;
+  const goods = data.subtotal != null ? data.subtotal - data.discount : data.total - vat - freight;
+  return vat > 0 && goods > 0 ? Math.round((vat * 10_000) / goods) / 100 : 0;
 }
