@@ -54,7 +54,7 @@ export function SnappPaySettingsForm({ initial, accounts }: { initial: SnappPayS
         </FieldRow>
         <FieldRow
           label="کارمزد به عهدهٔ مشتری"
-          hint="کمیسیون اسنپ‌پی و مالیات آن به قیمت اضافه می‌شود، طوری که پس از کسر آن‌ها و پرداخت مالیات بر ارزش افزوده، کل قیمت کالا برای ما بماند."
+          hint="خاموش (پیش‌فرض): کمیسیون اسنپ‌پی و مالیات آن هزینهٔ فروش ماست و مشتری فقط قیمت کالا به‌علاوهٔ مالیات بر ارزش افزوده را می‌پردازد. روشن: این کارمزد هم به قیمت اضافه می‌شود."
         >
           <div className="flex h-9 items-center">
             <Switch
@@ -67,7 +67,7 @@ export function SnappPaySettingsForm({ initial, accounts }: { initial: SnappPayS
         <FieldRow label="کمیسیون اسنپ‌پی (٪)" htmlFor="snapp-commission" hint="درصد قرارداد؛ از کل مبلغی که در اسنپ‌پی ثبت می‌شود.">
           <Input id="snapp-commission" type="number" min="0" max="100" step="0.01" dir="ltr" value={settings.commissionRate} onChange={number('commissionRate')} />
         </FieldRow>
-        <FieldRow label="مالیات بر ارزش افزوده فروش (٪)" htmlFor="snapp-vat" hint="به‌علاوهٔ فاکتور، روی قیمت (و کارمزد)؛ مشتری آن را از طریق اسنپ‌پی می‌پردازد و ما آن را به سامانهٔ مودیان می‌پردازیم. درآمد نیست.">
+        <FieldRow label="مالیات بر ارزش افزوده فروش (٪)" htmlFor="snapp-vat" hint="به قیمت کالا اضافه می‌شود؛ مشتری آن را از طریق اسنپ‌پی می‌پردازد و ما آن را به سامانهٔ مودیان می‌پردازیم. درآمد نیست.">
           <Input id="snapp-vat" type="number" min="0" max="100" step="0.01" dir="ltr" value={settings.vatRate} onChange={number('vatRate')} />
         </FieldRow>
         <FieldRow label="مالیات کمیسیون (٪)" htmlFor="snapp-commission-vat" hint="مالیاتی که اسنپ‌پی روی کمیسیون خود می‌گیرد؛ اعتبار مالیاتی ما در سامانهٔ مودیان است.">
@@ -116,9 +116,9 @@ export function SnappPaySettingsForm({ initial, accounts }: { initial: SnappPayS
             <dd>{fa(example.vat)}</dd>
             <dt className="font-medium">مبلغ فاکتور و مبلغ ثبت در اسنپ‌پی</dt>
             <dd className="font-medium">{fa(example.charged)}</dd>
-            <dt>− کمیسیون اسنپ‌پی</dt>
+            <dt>− کمیسیون اسنپ‌پی{example.fee > 0 ? '' : ' (هزینهٔ فروش ما)'}</dt>
             <dd>{fa(example.commission)}</dd>
-            <dt>− مالیات کمیسیون</dt>
+            <dt>− مالیات کمیسیون (اعتبار مالیاتی ما)</dt>
             <dd>{fa(example.commissionVat)}</dd>
             <dt className="font-medium">واریزی اسنپ‌پی به حساب ما</dt>
             <dd className="font-medium">{fa(example.net)}</dd>

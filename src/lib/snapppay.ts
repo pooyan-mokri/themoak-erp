@@ -1,7 +1,7 @@
 import moment from 'moment-jalaali';
 import { Prisma } from '@prisma/client';
 import { balanceEffect } from '@/lib/balance-reconciliation';
-import { snappPayAmounts, type SnappPaySettings } from '@/lib/snapppay-amounts';
+import { snappPayAmounts, snappPayAmountsForCharged, type SnappPaySettings } from '@/lib/snapppay-amounts';
 import {
   INPUT_VAT_CATEGORY,
   SALES_VAT_CATEGORY,
@@ -53,6 +53,7 @@ export {
   SNAPPPAY_DEFAULTS,
   readSnappPaySettings,
   snappPayAmounts,
+  snappPayAmountsForCharged,
   type SnappPayAmounts,
   type SnappPayRates,
   type SnappPaySettings,
@@ -62,6 +63,8 @@ export const SNAPPPAY_SETTINGS_KEY = 'snapppay';
 export const SNAPPPAY_ACCOUNT_TYPE = 'SNAPPPAY';
 export const SNAPPPAY_ACCOUNT_NAME = 'اسنپ‌پی (طلب تسویه‌نشده)';
 export const SNAPPPAY_LABEL = 'اسنپ‌پی';
+
+export const SNAPPPAY_CHARGED_MISMATCH = 'مبلغ ثبت‌شده در اسنپ‌پی با سهم اسنپ‌پی از فاکتور نمی‌خواند؛ صفحه را تازه کنید و دوباره بفرستید.';
 
 /** Account types that hold no money of ours: left out of «موجودی کل». */
 export const NON_CASH_ACCOUNT_TYPES = ['EXPENSE', SNAPPPAY_ACCOUNT_TYPE];
@@ -164,13 +167,17 @@ async function writeRows(
 
 /**
  * Books the share `base` of an order the customer paid with Snapp Pay: the
- * four rows (above) and its SnappPaySale. Returns the payment row's id.
+ * rows (above) and its SnappPaySale. With `charged`, the total the cashier
+ * registered in Snapp Pay, the amounts are that total's
+ * (snappPayAmountsForCharged), whose base must be `base`. Returns the payment
+ * row's id.
  */
 export async function bookSnappPaySale(
   tx: any,
   input: {
     order: { id: string; number: number; customerId?: string | null };
     base: number;
+    charged?: number | null;
     trackingCode?: string | null;
     settings: SnappPaySettings;
     date: Date;
@@ -179,7 +186,10 @@ export async function bookSnappPaySale(
   },
 ): Promise<string> {
   const { order, base, settings, date } = input;
-  const amounts = snappPayAmounts(base, settings);
+  const amounts = (input.charged ? snappPayAmountsForCharged(input.charged, settings) : null) ?? snappPayAmounts(base, settings);
+  if (amounts.base !== Math.round(base)) {
+    throw new Error(SNAPPPAY_CHARGED_MISMATCH);
+  }
   const accountId = await ensureSnappPayAccount(tx);
   const ref = `سفارش #${order.number}${input.trackingCode ? ` - کد پیگیری ${input.trackingCode}` : ''}`;
   const ids = await writeRows(
@@ -291,6 +301,7 @@ export function snappPayView(sale: any) {
     vatAmount: vat,
     chargedAmount: base + fee + vat,
     commissionRate: Number(sale.commissionRate),
+    commissionVatRate: Number(sale.commissionVatRate),
     commissionAmount: commission,
     commissionVatAmount: commissionVat,
     netAmount: base + fee + vat - commission - commissionVat,

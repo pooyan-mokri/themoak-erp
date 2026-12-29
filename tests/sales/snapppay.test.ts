@@ -5,16 +5,18 @@ import { beforeQuery } from '../helpers/hooks';
 import { setTestRole } from '../stubs/auth';
 import { cancelOrder, createOrder, getOrder } from '@/actions/sales';
 import { returnOrderItem } from '@/actions/order-return';
+import { createInvoiceFromOrder } from '@/actions/invoice';
 import { getProfitAndLoss } from '@/actions/reporting';
 import { getBalanceSheet } from '@/actions/reports';
 import {
+  correctSnappPayCharged,
   getSnappPayOverview,
   getSnappPayVatReport,
   recordSnappPaySettlement,
   saveSnappPaySettings,
   undoSnappPaySettlement,
 } from '@/actions/snapppay';
-import { SNAPPPAY_DEFAULTS, expectedPayoutDate, snappPayAmounts } from '@/lib/snapppay';
+import { SNAPPPAY_DEFAULTS, expectedPayoutDate, readSnappPaySettings, snappPayAmounts, snappPayAmountsForCharged } from '@/lib/snapppay';
 import { DUPLICATE_REQUEST_MESSAGE } from '@/lib/request-id';
 import { loadInvoiceData } from '@/lib/invoice-data';
 import { assertInvariants, balanceOf, openAccount, stockIn } from './world';
@@ -25,8 +27,8 @@ const PRICE = 10_000_000;
 const COST = 4_000_000;
 // 10,000,000 + 10% VAT = 11,000,000 charged; 11% commission 1,210,000; its 10% VAT 121,000.
 const NET = 9_669_000;
-/** Most tests here are of the store bearing Snapp Pay's deductions; the customer paying them is tested below. */
-const STORE_BEARS = { ...SNAPPPAY_DEFAULTS, customerPaysFee: false };
+/** The default: the store bears Snapp Pay's deductions; the customer paying them is an option, tested below. */
+const STORE_BEARS = SNAPPPAY_DEFAULTS;
 
 beforeEach(async () => {
   beforeQuery.fn = null;
@@ -64,6 +66,17 @@ function sell(s: Shop, quantity: number, snappPayAmount: number, extra: Partial<
 }
 
 const snappAccount = () => prisma.account.findFirstOrThrow({ where: { type: 'SNAPPPAY' } });
+
+test('by default the store bears the deductions: the customer pays the price and the VAT, nothing more', () => {
+  assert.equal(SNAPPPAY_DEFAULTS.customerPaysFee, false);
+  // Settings saved before the option existed, or without it, are the store bearing them.
+  assert.equal(readSnappPaySettings({ enabled: true }).customerPaysFee, false);
+  assert.equal(readSnappPaySettings({ customerPaysFee: true }).customerPaysFee, true);
+  const a = snappPayAmounts(28_000_000, SNAPPPAY_DEFAULTS);
+  assert.equal(a.fee, 0);
+  assert.equal(a.vat, 2_800_000);
+  assert.equal(a.charged, 30_800_000);
+});
 
 test('the amounts: VAT on top, commission on what was charged, VAT on the commission', () => {
   assert.deepEqual(snappPayAmounts(PRICE, STORE_BEARS), {
@@ -310,9 +323,9 @@ test('settings: only an admin saves them, and enabling needs a Saman (bank) acco
   assert.equal((await saveSnappPaySettings({ ...SNAPPPAY_DEFAULTS, commissionRate: 150, settlementAccountId: s.saman.id })).success, false);
 });
 
-// ------------------------------------------------------------ the customer pays Snapp Pay's deductions (the default)
+// ------------------------------------------------------------ the option: the customer pays Snapp Pay's deductions
 
-const CUSTOMER_PAYS = SNAPPPAY_DEFAULTS;
+const CUSTOMER_PAYS = { ...SNAPPPAY_DEFAULTS, customerPaysFee: true };
 // 10,000,000 → 11,535,356 before VAT (fee 1,535,356), VAT 1,153,536, 12,688,892 charged;
 // commission 1,395,778 and its VAT 139,578 → Snapp Pay deposits 11,153,536 = the price + the VAT we owe.
 const FEE = 1_535_356;
@@ -425,4 +438,125 @@ test('settings refuse rates at which the deductions cannot be passed on', async 
   assert.equal(saved.success, false);
   const storeBears = await saveSnappPaySettings({ ...STORE_BEARS, enabled: true, commissionRate: 95, commissionVatRate: 10, settlementAccountId: s.saman.id });
   assert.equal(storeBears.success, true, storeBears.message);
+});
+
+// ------------------------------------------------------------ the total registered in Snapp Pay
+
+test('from the total registered in Snapp Pay: the price is it ÷ 1.1, and the total is exact', () => {
+  // Snapp Pay's statement of 1405/09, in Toman.
+  for (const [charged, base] of [[35_000_000, 31_818_182], [17_700_000, 16_090_909], [12_700_000, 11_545_455], [21_000_000, 19_090_909], [25_850_000, 23_500_000]]) {
+    const a = snappPayAmountsForCharged(charged, STORE_BEARS)!;
+    assert.equal(a.base, base);
+    assert.equal(a.charged, charged);
+    assert.equal(a.base + a.fee + a.vat, charged);
+    assert.ok(Math.abs(a.vat - a.base * 0.1) <= 1);
+  }
+  assert.equal(snappPayAmountsForCharged(0, STORE_BEARS), null);
+  assert.deepEqual(snappPayAmountsForCharged(35_528_897, CUSTOMER_PAYS), snappPayAmounts(28_000_000, CUSTOMER_PAYS));
+});
+
+test('a sale entered with its Snapp Pay total is booked at exactly that total; another share is refused', async () => {
+  const s = await shop();
+  // 10M list price, 9,900,000 registered in Snapp Pay: 9,000,000 + 900,000.
+  const result = await sell(s, 1, 9_000_000, { discount: 1_000_000, snappPayCharged: 9_900_000 });
+  assert.equal(result.success, true, result.message);
+  const sale = await prisma.snappPaySale.findFirstOrThrow();
+  assert.equal(Number(sale.baseAmount) + Number(sale.vatAmount), 9_900_000);
+  await assertInvariants();
+  const wrong = await sell(s, 1, 9_000_000, { discount: 1_000_000, snappPayCharged: 9_000_000 });
+  assert.equal(wrong.success, false);
+  assert.equal(await prisma.order.count(), 1);
+});
+
+/** One order, paid with Snapp Pay, 10% taken off the total registered there instead of ÷ 1.1. */
+async function shortSale(s: Shop, extra: Record<string, unknown> = {}) {
+  const result = await sell(s, 1, 9_000_000, { discount: 1_000_000, ...extra });
+  assert.equal(result.success, true, result.message);
+  return prisma.order.findFirstOrThrow({ orderBy: { createdAt: 'desc' }, include: { items: true } });
+}
+
+test('correcting a sale to the total Snapp Pay charged moves its price, VAT, commission and what is owed', async () => {
+  const s = await shop();
+  const order = await shortSale(s); // recorded 9,900,000; Snapp Pay charged 10,000,000
+  const result = await correctSnappPayCharged(order.id, 10_000_000);
+  assert.equal(result.success, true, result.message);
+
+  const fixed = await prisma.order.findUniqueOrThrow({ where: { id: order.id }, include: { snappPay: true, items: true } });
+  assert.equal(Number(fixed.totalAmount), PRICE);
+  assert.equal(Number(fixed.items[0].price), PRICE);
+  assert.equal(Number(fixed.discount), PRICE - 9_090_909);
+  assert.equal(Number(fixed.paidAmount), 9_090_909);
+  assert.equal(fixed.paymentStatus, 'PAID');
+  assert.equal(Number(fixed.snappPay!.baseAmount), 9_090_909);
+  assert.equal(Number(fixed.snappPay!.vatAmount), 909_091);
+  assert.equal(Number(fixed.snappPay!.commissionAmount), 1_100_000);
+  assert.equal(Number(fixed.snappPay!.commissionVatAmount), 110_000);
+  assert.equal(Number((await snappAccount()).balance), 8_790_000);
+  assert.equal((await getSnappPayOverview()).balance, 8_790_000);
+  // Changed in place: still the sale's four rows.
+  assert.equal(await prisma.transaction.count({ where: { orderId: order.id, category: { not: 'COGS' } } }), 4);
+  const pl = await getProfitAndLoss();
+  assert.equal(pl.totalIncome, 9_090_909);
+  assert.equal(pl.totalExpense, 1_100_000 + COST);
+  await assertInvariants();
+  // The same again changes nothing.
+  assert.equal((await correctSnappPayCharged(order.id, 10_000_000)).success, false);
+});
+
+test('a correction beyond the discount raises the unit prices; a lower one is a discount', async () => {
+  const s = await shop();
+  await sell(s, 3, 3 * PRICE);
+  const order = await prisma.order.findFirstOrThrow({ include: { items: true } });
+  const up = await correctSnappPayCharged(order.id, 33_500_000);
+  assert.equal(up.success, true, up.message);
+  let fixed = await prisma.order.findUniqueOrThrow({ where: { id: order.id }, include: { items: true } });
+  assert.equal(Number(fixed.totalAmount), 3 * Number(fixed.items[0].price));
+  assert.equal(Number(fixed.totalAmount) - Number(fixed.discount), 30_454_545);
+  assert.ok(Number(fixed.discount) >= 0 && Number(fixed.discount) < 3);
+  await assertInvariants();
+  const down = await correctSnappPayCharged(order.id, 22_000_000);
+  assert.equal(down.success, true, down.message);
+  fixed = await prisma.order.findUniqueOrThrow({ where: { id: order.id }, include: { items: true } });
+  assert.equal(Number(fixed.totalAmount) - Number(fixed.discount), 20_000_000);
+  assert.equal(Number(fixed.paidAmount), 20_000_000);
+  await assertInvariants();
+});
+
+test('a part paid in cash stays; an issued invoice follows the correction', async () => {
+  const s = await shop();
+  const order = await shortSale(s, { paidAmount: 2_000_000, snappPayAmount: 7_000_000 });
+  const made = await createInvoiceFromOrder(order.id);
+  assert.equal(made.success, true, made.message);
+  const result = await correctSnappPayCharged(order.id, 7_810_000); // 7,100,000 + 710,000
+  assert.equal(result.success, true, result.message);
+  assert.equal(await balanceOf(s.till.id), 2_000_000);
+  const invoice = await prisma.invoice.findUniqueOrThrow({ where: { orderId: order.id } });
+  assert.equal(Number(invoice.total), 9_100_000 + 710_000);
+  assert.equal(Number(invoice.tax), 710_000);
+  assert.equal(invoice.status, 'PAID');
+  await assertInvariants();
+});
+
+test('no correction once Snapp Pay has paid it out, after a return, or without the finance permission', async () => {
+  const s = await shop();
+  const settled = await shortSale(s);
+  const [sale] = (await getSnappPayOverview()).pending;
+  const deposit = await recordSnappPaySettlement({ saleIds: [sale.saleId], accountId: s.saman.id, receivedAmount: sale.net, expectedAmount: sale.net });
+  assert.equal(deposit.success, true, deposit.message);
+  assert.match((await correctSnappPayCharged(settled.id, 10_000_000)).message, /تسویه/);
+
+  const returned = await shortSale(s);
+  const back = await returnOrderItem(
+    null,
+    form({ orderId: returned.id, orderItemId: returned.items[0].id, quantity: '1', accountId: s.till.id, warehouseId: s.store.id }),
+  );
+  assert.equal(back.success, true, back.message);
+  assert.equal((await correctSnappPayCharged(returned.id, 10_000_000)).success, false);
+
+  const other = await shortSale(s);
+  setTestRole('SALES');
+  assert.equal((await correctSnappPayCharged(other.id, 10_000_000)).success, false);
+  setTestRole('ADMIN');
+  assert.equal(Number((await prisma.snappPaySale.findUniqueOrThrow({ where: { orderId: other.id } })).baseAmount), 9_000_000);
+  await assertInvariants();
 });

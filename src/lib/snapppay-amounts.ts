@@ -21,7 +21,9 @@ export type SnappPaySettings = {
   /**
    * Whether the customer bears Snapp Pay's deductions (its commission and the
    * VAT on it): the price is raised so that the store, after them and after
-   * the VAT it owes, keeps the price (snappPayAmounts).
+   * the VAT it owes, keeps the price (snappPayAmounts). Off by default: the
+   * deductions are the store's cost of selling, and the customer pays only
+   * the price plus the VAT we owe to Moadian.
    */
   customerPaysFee: boolean;
 };
@@ -34,7 +36,7 @@ export const SNAPPPAY_DEFAULTS: SnappPaySettings = {
   settlementDay: 5,
   settlementAccountId: null,
   installments: 4,
-  customerPaysFee: true,
+  customerPaysFee: false,
 };
 
 const percent = (value: unknown, fallback: number) => {
@@ -59,7 +61,7 @@ export function readSnappPaySettings(raw: unknown): SnappPaySettings {
       typeof value.settlementAccountId === 'string' && value.settlementAccountId ? value.settlementAccountId : null,
     installments: wholeIn(value.installments, 1, 48, SNAPPPAY_DEFAULTS.installments),
     // On unless turned off: settings saved before it existed pass the fee on.
-    customerPaysFee: value.customerPaysFee !== false,
+    customerPaysFee: value.customerPaysFee === true,
   };
 }
 
@@ -124,4 +126,32 @@ export function snappPayAmounts(base: number, rates: SnappPayRates): SnappPayAmo
   let amounts = at(Math.ceil(base / divisor - 1e-9));
   for (let step = 0; step < 10 && amounts.net - amounts.vat < base; step++) amounts = at(base + amounts.fee + 1);
   return amounts;
+}
+
+/**
+ * The amounts for a sale whose total in Snapp Pay is known: the cashier
+ * registered `charged` in Snapp Pay (the price with VAT, and with the fee when
+ * the customer pays it). The base is what, at these rates, comes to that
+ * total; the VAT is what is left of it, so the total is exactly `charged`
+ * (VAT on the base, rounded, can miss it by a Toman: 12,700,000 is
+ * 11,545,455 + 1,154,545). Null when `charged` is not positive.
+ */
+export function snappPayAmountsForCharged(charged: number, rates: SnappPayRates): SnappPayAmounts | null {
+  const total = Math.round(charged);
+  if (!(total > 0)) return null;
+  const vatRate = rates.vatRate / 100;
+  const divisor = snappPayFeeDivisor(rates);
+  const passOn = rates.customerPaysFee !== false && divisor > 0;
+  // The base whose own total is nearest; where two are as near, the one nearest the exact quotient.
+  const guess = Math.max(1, Math.round((total / (1 + vatRate)) * (passOn ? divisor : 1)));
+  let best = snappPayAmounts(guess, rates);
+  for (const step of [-1, 1, -2, 2, -3, 3]) {
+    if (guess + step < 1) continue;
+    const amounts = snappPayAmounts(guess + step, rates);
+    if (Math.abs(amounts.charged - total) < Math.abs(best.charged - total)) best = amounts;
+  }
+  const vat = total - best.base - best.fee;
+  const commission = Math.round((total * rates.commissionRate) / 100);
+  const commissionVat = Math.round((commission * rates.commissionVatRate) / 100);
+  return { base: best.base, fee: best.fee, vat, charged: total, commission, commissionVat, net: total - commission - commissionVat };
 }
