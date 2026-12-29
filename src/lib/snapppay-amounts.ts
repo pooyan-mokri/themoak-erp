@@ -6,7 +6,7 @@
 
 export type SnappPaySettings = {
   enabled: boolean;
-  /** Snapp Pay's commission, percent of what it charged the customer. */
+  /** Snapp Pay's commission before the VAT on it, percent of what it charged the customer. */
   commissionRate: number;
   /** VAT charged to the customer on top of a Snapp Pay sale, percent. */
   vatRate: number;
@@ -30,7 +30,8 @@ export type SnappPaySettings = {
 
 export const SNAPPPAY_DEFAULTS: SnappPaySettings = {
   enabled: false,
-  commissionRate: 11,
+  // Its 11% includes the 10% VAT on it (deposit of 1405/09: 89% of the month's sales).
+  commissionRate: 10,
   vatRate: 10,
   commissionVatRate: 10,
   settlementDay: 5,
@@ -60,7 +61,7 @@ export function readSnappPaySettings(raw: unknown): SnappPaySettings {
     settlementAccountId:
       typeof value.settlementAccountId === 'string' && value.settlementAccountId ? value.settlementAccountId : null,
     installments: wholeIn(value.installments, 1, 48, SNAPPPAY_DEFAULTS.installments),
-    // On unless turned off: settings saved before it existed pass the fee on.
+    // Off unless turned on.
     customerPaysFee: value.customerPaysFee === true,
   };
 }
@@ -85,10 +86,16 @@ export type SnappPayAmounts = {
 
 /**
  * What is left of what Snapp Pay charged once it has taken its commission and
- * the VAT on it, as a fraction: 1 − 0.11 × 1.10 = 0.879 at the defaults.
+ * the VAT on it, as a fraction: 1 − 0.10 × 1.10 = 0.89 at the defaults.
  */
 export function snappPayKeep(rates: SnappPayRates): number {
   return 1 - (rates.commissionRate / 100) * (1 + rates.commissionVatRate / 100);
+}
+
+/** What Snapp Pay takes from the `charged` total of a sale: its commission, and the VAT on it. */
+export function snappPayCommission(charged: number, rates: Pick<SnappPayRates, 'commissionRate' | 'commissionVatRate'>) {
+  const commission = Math.round((charged * rates.commissionRate) / 100);
+  return { commission, commissionVat: Math.round((commission * rates.commissionVatRate) / 100) };
 }
 
 /**
@@ -105,18 +112,16 @@ export function snappPayFeeDivisor(rates: SnappPayRates): number {
 /**
  * Each amount in whole Toman, for the share `base` of a price paid with Snapp
  * Pay. Snapp Pay deducts its commission and the VAT on it from all it charged
- * (charged × 12.1% at the defaults). When the customer pays the fee, the
+ * (charged × 11% at the defaults). When the customer pays the fee, the
  * taxable amount is raised to base ÷ divisor, so that the deposit less the VAT
- * owed is the base: for 28,000,000, taxable 32,298,997, VAT 3,229,900,
- * charged 35,528,897, deposit 31,229,900, which is 28,000,000 plus the VAT.
+ * owed is the base.
  * Rounding to the Toman never leaves the store short; at most a Toman over.
  */
 export function snappPayAmounts(base: number, rates: SnappPayRates): SnappPayAmounts {
   const at = (taxable: number) => {
     const vat = Math.round((taxable * rates.vatRate) / 100);
     const charged = taxable + vat;
-    const commission = Math.round((charged * rates.commissionRate) / 100);
-    const commissionVat = Math.round((commission * rates.commissionVatRate) / 100);
+    const { commission, commissionVat } = snappPayCommission(charged, rates);
     return { base, fee: taxable - base, vat, charged, commission, commissionVat, net: charged - commission - commissionVat };
   };
   const divisor = snappPayFeeDivisor(rates);
@@ -151,7 +156,6 @@ export function snappPayAmountsForCharged(charged: number, rates: SnappPayRates)
     if (Math.abs(amounts.charged - total) < Math.abs(best.charged - total)) best = amounts;
   }
   const vat = total - best.base - best.fee;
-  const commission = Math.round((total * rates.commissionRate) / 100);
-  const commissionVat = Math.round((commission * rates.commissionVatRate) / 100);
+  const { commission, commissionVat } = snappPayCommission(total, rates);
   return { base: best.base, fee: best.fee, vat, charged: total, commission, commissionVat, net: total - commission - commissionVat };
 }

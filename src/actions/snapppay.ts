@@ -21,7 +21,7 @@ import {
   SNAPPPAY_FEE_INCOME_CATEGORY,
   SNAPPPAY_SETTLEMENT_DIFF_CATEGORY,
 } from '@/lib/profit-rows';
-import { snappPayAmountsForCharged, snappPayFeeDivisor, type SnappPayAmounts } from '@/lib/snapppay-amounts';
+import { snappPayAmountsForCharged, snappPayCommission, snappPayFeeDivisor, type SnappPayAmounts } from '@/lib/snapppay-amounts';
 import {
   SNAPPPAY_ACCOUNT_TYPE,
   SNAPPPAY_SETTINGS_KEY,
@@ -120,6 +120,8 @@ export type SnappPayPendingSale = {
   /** What Snapp Pay owes for it now. */
   net: number;
   expectedPayoutDate: Date;
+  /** What the settings' commission would make of it, when they are not the rates it was booked at. */
+  netAtSettings: number | null;
 };
 
 export type SnappPayAdjustment = {
@@ -131,8 +133,21 @@ export type SnappPayAdjustment = {
   change: number;
 };
 
+type CommissionRates = Pick<SnappPaySettings, 'commissionRate' | 'commissionVatRate'>;
+type SaleView = ReturnType<typeof snappPayView>;
+
+/** Whether a sale with something left on it was booked at other commission rates than these. */
+const differsFrom = (rates: CommissionRates, view: SaleView) =>
+  view.chargedAmount > 0 && (view.commissionRate !== rates.commissionRate || view.commissionVatRate !== rates.commissionVatRate);
+
+/** A sale's commission, its VAT and the deposit at these rates: what Snapp Pay charged stays. */
+const atRates = (rates: CommissionRates, view: SaleView) => {
+  const { commission, commissionVat } = snappPayCommission(view.chargedAmount, rates);
+  return { commission, commissionVat, net: view.chargedAmount - commission - commissionVat };
+};
+
 /** Unsettled sales, and refunds on settled ones still to come off a deposit. */
-async function owed(client: any): Promise<{ pending: SnappPayPendingSale[]; adjustments: SnappPayAdjustment[] }> {
+async function owed(client: any, settings?: SnappPaySettings): Promise<{ pending: SnappPayPendingSale[]; adjustments: SnappPayAdjustment[] }> {
   const [unsettled, settled] = await Promise.all([
     client.snappPaySale.findMany({
       where: { settlementId: null, order: { status: { not: 'CANCELLED' } } },
@@ -160,6 +175,7 @@ async function owed(client: any): Promise<{ pending: SnappPayPendingSale[]; adju
       commissionVat: view.commissionVatAmount,
       net: net.get(sale.orderId) ?? 0,
       expectedPayoutDate: sale.expectedPayoutDate,
+      netAtSettings: settings && differsFrom(settings, view) ? atRates(settings, view).net + (net.get(sale.orderId) ?? 0) - view.netAmount : null,
     };
   });
   const adjustments: SnappPayAdjustment[] = settled
@@ -198,19 +214,19 @@ export type SnappPayOverview = {
 /** The settlement page: what Snapp Pay owes, by deposit date, and its past deposits. */
 export async function getSnappPayOverview(): Promise<SnappPayOverview> {
   await requirePermission('finance.view');
-  const [{ pending, adjustments }, account, settlements, raw, accounts] = await Promise.all([
-    owed(prisma),
+  const settings = readSnappPaySettings(await readSystemSetting(SNAPPPAY_SETTINGS_KEY));
+  const [{ pending, adjustments }, account, settlements, accounts] = await Promise.all([
+    owed(prisma, settings),
     prisma.account.findFirst({ where: { type: SNAPPPAY_ACCOUNT_TYPE }, orderBy: { createdAt: 'asc' } }),
     prisma.snappPaySettlement.findMany({
       orderBy: { date: 'desc' },
       take: 36,
       include: { account: { select: { name: true } }, _count: { select: { sales: true } } },
     }),
-    readSystemSetting(SNAPPPAY_SETTINGS_KEY),
     bankAccounts(),
   ]);
   return {
-    settings: readSnappPaySettings(raw),
+    settings,
     accounts,
     /** What the Snapp Pay account says it owes: pending sales plus adjustments, and any difference left over. */
     balance: account ? Number(account.balance) : 0,
@@ -651,6 +667,100 @@ export async function correctSnappPayCharged(orderId: string, charged: number): 
   } catch (error) {
     console.error('Error correcting a Snapp Pay amount:', error);
     return { success: false, message: error instanceof Error ? error.message : 'خطا در اصلاح مبلغ اسنپ‌پی.' };
+  }
+}
+
+/**
+ * Books the unsettled sales' commission again at the settings' rates, when
+ * Snapp Pay's deposit shows it deducts at other rates than they were booked
+ * at. What it charged, the order's price and the sale's VAT stay; the
+ * commission row and its VAT row move by the difference, and so does what
+ * Snapp Pay owes. Settled sales keep the rates of their deposit.
+ */
+export async function applySnappPayRates(): Promise<Result> {
+  const denied = await checkPermission('finance.manage');
+  if (denied) return denied;
+  try {
+    const rates = readSnappPaySettings(await readSystemSetting(SNAPPPAY_SETTINGS_KEY));
+    const done = await prisma.$transaction(async (tx: any) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('snapppay-settlement'))`;
+      const where = { settlementId: null, settledNet: null, order: { status: { not: 'CANCELLED' } } };
+      // Each order held, so a return cannot change its sale meanwhile; then read as it is.
+      const ids = (await tx.snappPaySale.findMany({ where, select: { orderId: true } })).map((sale: any) => sale.orderId as string).sort();
+      for (const id of ids) await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${id} FOR UPDATE`;
+      const sales = (await tx.snappPaySale.findMany({ where: { ...where, orderId: { in: ids } }, include: { order: { select: { number: true, customerId: true } } } }))
+        .map((sale: any) => ({ sale, view: snappPayView(sale) }))
+        .filter(({ view }: { view: SaleView }) => differsFrom(rates, view));
+      if (sales.length === 0) throw new Error('همهٔ فروش‌های تسویه‌نشده با نرخ تنظیمات ثبت شده‌اند.');
+
+      const accountId = await ensureSnappPayAccount(tx);
+      let change = 0;
+      for (const { sale, view } of sales) {
+        const after = atRates(rates, view);
+        const rows = await tx.transaction.findMany({
+          where: { orderId: sale.orderId, accountId, type: 'EXPENSE', category: { in: [SNAPPPAY_COMMISSION_CATEGORY, INPUT_VAT_CATEGORY] } },
+        });
+        const locked = await bankCheckLock(tx, rows.map((row: any) => row.id));
+        if (locked) throw new Error(locked);
+        for (const [category, delta] of [
+          [SNAPPPAY_COMMISSION_CATEGORY, after.commission - view.commissionAmount],
+          [INPUT_VAT_CATEGORY, after.commissionVat - view.commissionVatAmount],
+        ] as Array<[string, number]>) {
+          if (delta === 0) continue;
+          const matching = rows.filter((row: any) => row.category === category);
+          if (matching.length > 1) throw new Error(`ردیف‌های اسنپ‌پی سفارش #${sale.order.number} بیش از انتظار است؛ با پشتیبانی بررسی کنید.`);
+          const [row] = matching;
+          const amount = Number(row?.amount ?? 0) + delta;
+          if (amount < 0) throw new Error(`ردیف کمیسیون سفارش #${sale.order.number} با این نرخ منفی می‌شود.`);
+          const money = { amount: new Prisma.Decimal(amount), amountInToman: new Prisma.Decimal(amount) };
+          if (row && amount > 0) await tx.transaction.update({ where: { id: row.id }, data: money });
+          else if (row) await tx.transaction.delete({ where: { id: row.id } });
+          else {
+            const saleRow = await tx.transaction.findFirstOrThrow({ where: { orderId: sale.orderId, accountId, type: 'INCOME', category: 'Sales' } });
+            const label = category === INPUT_VAT_CATEGORY ? 'مالیات بر ارزش افزوده کمیسیون اسنپ‌پی' : 'کمیسیون اسنپ‌پی';
+            await tx.transaction.create({
+              data: {
+                ...money,
+                type: 'EXPENSE',
+                currency: 'TOMAN',
+                rateSnapshot: 1,
+                accountId,
+                category,
+                description: `${label} - ${snappPayRef(sale.order.number, sale.trackingCode)}`,
+                orderId: sale.orderId,
+                customerId: sale.order.customerId ?? undefined,
+                date: saleRow.date,
+              },
+            });
+          }
+        }
+        change += after.net - view.netAmount;
+        await tx.snappPaySale.update({
+          where: { id: sale.id },
+          data: {
+            commissionRate: rates.commissionRate,
+            commissionVatRate: rates.commissionVatRate,
+            commissionAmount: after.commission,
+            commissionVatAmount: after.commissionVat,
+          },
+        });
+      }
+      if (change !== 0) await tx.account.update({ where: { id: accountId }, data: { balance: { increment: new Prisma.Decimal(change) } } });
+      return { change, orders: sales.map(({ sale }: any) => ({ id: sale.orderId as string, number: sale.order.number as number })) };
+    });
+    const session = await auth();
+    const signed = `${done.change < 0 ? '−' : '+'}${fmt(Math.abs(done.change))}`;
+    await logActivity(
+      session?.user?.id,
+      'APPLY_SNAPPPAY_RATES',
+      `کمیسیون ${rates.commissionRate}٪ و مالیات آن ${rates.commissionVatRate}٪ برای سفارش‌های ${done.orders.map((order: { number: number }) => `#${order.number}`).join('، ')}: طلب ${signed} تومان`,
+    );
+    for (const order of done.orders) revalidatePath(`/dashboard/sales/history/${order.id}`);
+    revalidatePath('/dashboard/accounting/snapppay');
+    return { success: true, message: `کمیسیون ${done.orders.length.toLocaleString('fa-IR')} فروش دوباره حساب شد؛ طلب از اسنپ‌پی ${signed} تومان تغییر کرد.` };
+  } catch (error) {
+    console.error('Error applying the Snapp Pay rates:', error);
+    return { success: false, message: error instanceof Error ? error.message : 'خطا در محاسبهٔ دوبارهٔ کمیسیون.' };
   }
 }
 

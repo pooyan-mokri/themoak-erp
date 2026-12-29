@@ -29,6 +29,12 @@ export function SnappPaySettingsForm({ initial, accounts }: { initial: SnappPayS
     customerPaysFee: settings.customerPaysFee,
   });
 
+  // What Snapp Pay takes of each sale in all, VAT included: 10% + 10% of it is 11%.
+  const totalRate = (
+    (Number(settings.commissionRate) || 0) *
+    (1 + (Number(settings.commissionVatRate) || 0) / 100)
+  ).toLocaleString('fa-IR', { maximumFractionDigits: 2 });
+
   const save = async () => {
     setSaving(true);
     const result = await saveSnappPaySettings(settings);
@@ -64,7 +70,7 @@ export function SnappPaySettingsForm({ initial, accounts }: { initial: SnappPayS
             />
           </div>
         </FieldRow>
-        <FieldRow label="کمیسیون اسنپ‌پی (٪)" htmlFor="snapp-commission" hint="درصد قرارداد؛ از کل مبلغی که در اسنپ‌پی ثبت می‌شود.">
+        <FieldRow label="کمیسیون اسنپ‌پی (٪)" htmlFor="snapp-commission" hint={`از کل مبلغ ثبت‌شده در اسنپ‌پی، بدون مالیاتِ خود کمیسیون. جمع کسر اسنپ‌پی با مالیات آن: ${totalRate}٪؛ این باید با کسر واقعی واریز بخواند.`}>
           <Input id="snapp-commission" type="number" min="0" max="100" step="0.01" dir="ltr" value={settings.commissionRate} onChange={number('commissionRate')} />
         </FieldRow>
         <FieldRow label="مالیات بر ارزش افزوده فروش (٪)" htmlFor="snapp-vat" hint="به قیمت کالا اضافه می‌شود؛ مشتری آن را از طریق اسنپ‌پی می‌پردازد و ما آن را به سامانهٔ مودیان می‌پردازیم. درآمد نیست.">
