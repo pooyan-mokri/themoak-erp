@@ -12,8 +12,15 @@ import { bankCheckLock } from '@/lib/bank-check-lock';
 import { DUPLICATE_REQUEST_MESSAGE, isDuplicateRequest, readRequestId } from '@/lib/request-id';
 import { INVALID_RECEIPT_MESSAGE, readReceiptRef } from '@/lib/receipt-ref';
 import { readEntryDate } from '@/lib/entry-date';
-import { SNAPPPAY_SETTLEMENT_DIFF_CATEGORY } from '@/lib/profit-rows';
-import { snappPayFeeDivisor } from '@/lib/snapppay-amounts';
+import { syncInvoiceWithOrder } from '@/lib/sales-records';
+import {
+  INPUT_VAT_CATEGORY,
+  SALES_VAT_CATEGORY,
+  SNAPPPAY_COMMISSION_CATEGORY,
+  SNAPPPAY_FEE_INCOME_CATEGORY,
+  SNAPPPAY_SETTLEMENT_DIFF_CATEGORY,
+} from '@/lib/profit-rows';
+import { snappPayAmountsForCharged, snappPayFeeDivisor, type SnappPayAmounts } from '@/lib/snapppay-amounts';
 import {
   SNAPPPAY_ACCOUNT_TYPE,
   SNAPPPAY_SETTINGS_KEY,
@@ -444,6 +451,204 @@ export async function undoSnappPaySettlement(settlementId: string): Promise<Resu
   } catch (error) {
     console.error('Error undoing Snapp Pay settlement:', error);
     return { success: false, message: error instanceof Error ? error.message : 'خطا در برگرداندن تسویه.' };
+  }
+}
+
+/**
+ * The total a sale was registered at in Snapp Pay, when the order says otherwise:
+ * the cashier worked out the price before VAT as the Snapp Pay total less 10%
+ * (35,000,000 → 31,500,000) instead of ÷ 1.1 (31,818,182), so the order's
+ * price, its VAT and the commission are short of what Snapp Pay charged.
+ *
+ * The sale's amounts become those of `charged` at the sale's own rates
+ * (snappPayAmountsForCharged): its rows on the Snapp Pay account are changed
+ * in place, and the account's balance by the difference in the deposit. The
+ * order's price moves with the share: its discount first; a rise beyond the
+ * discount goes on the lines' unit prices (rounded up, the few Toman over back
+ * to the discount). Only while Snapp Pay has not paid it out, and before any
+ * return or exchange on the order. A Moadian invoice already sent is then out
+ * of date, as after a return (src/actions/moadian.ts).
+ */
+export type SnappPayCorrection = {
+  before: SnappPayAmounts;
+  after: SnappPayAmounts;
+  /** The order's price after its discount, before and after. */
+  priceBefore: number;
+  priceAfter: number;
+};
+
+export async function correctSnappPayCharged(orderId: string, charged: number): Promise<Result & { correction?: SnappPayCorrection }> {
+  const denied = await checkPermission('finance.manage');
+  if (denied) return denied;
+  const total = Math.round(Number(charged));
+  if (!(total > 0)) return { success: false, message: 'مبلغ ثبت‌شده در اسنپ‌پی را وارد کنید.' };
+  try {
+    const correction = await prisma.$transaction(async (tx: any) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('snapppay-settlement'))`;
+      await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${orderId} FOR UPDATE`;
+      const order = await tx.order.findUnique({
+        where: { id: orderId },
+        include: { snappPay: true, items: true, OrderReturn: { select: { id: true } }, OrderExchange: { select: { id: true } } },
+      });
+      const sale = order?.snappPay;
+      if (!order || !sale) throw new Error('این سفارش پرداخت اسنپ‌پی ندارد.');
+      if (order.status === 'CANCELLED') throw new Error('سفارش لغو شده است.');
+      if (sale.settlementId || sale.settledNet !== null) {
+        throw new Error('اسنپ‌پی این فروش را تسویه کرده است؛ اول آن تسویه را برگردانید.');
+      }
+      if (order.OrderReturn.length || order.OrderExchange.length) {
+        throw new Error('این سفارش مرجوعی یا تعویض دارد؛ مبلغ اسنپ‌پی آن را نمی‌توان اینجا اصلاح کرد.');
+      }
+
+      const rates = {
+        vatRate: Number(sale.vatRate),
+        commissionRate: Number(sale.commissionRate),
+        commissionVatRate: Number(sale.commissionVatRate),
+        customerPaysFee: Number(sale.feeAmount) > 0,
+      };
+      const before: SnappPayAmounts = {
+        base: Number(sale.baseAmount),
+        fee: Number(sale.feeAmount),
+        vat: Number(sale.vatAmount),
+        charged: Number(sale.baseAmount) + Number(sale.feeAmount) + Number(sale.vatAmount),
+        commission: Number(sale.commissionAmount),
+        commissionVat: Number(sale.commissionVatAmount),
+        net: 0,
+      };
+      before.net = before.charged - before.commission - before.commissionVat;
+      const after = snappPayAmountsForCharged(total, rates)!;
+      if (after.charged === before.charged && after.base === before.base) {
+        throw new Error('این مبلغ همان است که ثبت شده.');
+      }
+
+      // The order's price moves with the share.
+      const delta = after.base - before.base;
+      const totalAmount = Number(order.totalAmount);
+      let discount = Number(order.discount);
+      const prices = new Map<string, number>();
+      if (delta < 0) {
+        discount += -delta;
+        if (discount > totalAmount) throw new Error('این مبلغ از کل قیمت سفارش کمتر می‌شود.');
+      } else {
+        const fromDiscount = Math.min(discount, delta);
+        discount -= fromDiscount;
+        let rest = delta - fromDiscount;
+        if (rest > 0) {
+          const lines = order.items.filter((item: any) => item.quantity > 0);
+          const weights = lines.map((item: any) => Number(item.price) * item.quantity || item.quantity);
+          const sum = weights.reduce((a: number, b: number) => a + b, 0);
+          const need = rest;
+          let left = need;
+          lines.forEach((item: any, i: number) => {
+            const share = i === lines.length - 1 ? left : Math.round((need * weights[i]) / sum);
+            left -= share;
+            const perUnit = Math.ceil(share / item.quantity);
+            prices.set(item.id, Number(item.price) + perUnit);
+            rest -= perUnit * item.quantity;
+          });
+          // Rounded up: what the lines rose beyond the share goes back as discount.
+          discount += -rest;
+        }
+      }
+      const newTotal =
+        totalAmount + order.items.reduce((sum: number, item: any) => sum + ((prices.get(item.id) ?? Number(item.price)) - Number(item.price)) * item.quantity, 0);
+
+      // The sale's rows on the Snapp Pay account, changed in place.
+      const accountId = await ensureSnappPayAccount(tx);
+      const rows = await tx.transaction.findMany({ where: { orderId, accountId } });
+      const locked = await bankCheckLock(tx, rows.map((row: any) => row.id));
+      if (locked) throw new Error(locked);
+      const targets: Array<{ type: string; category: string; amount: number; description: string }> = [
+        { type: 'INCOME', category: 'Sales', amount: after.base, description: '' },
+        { type: 'INCOME', category: SNAPPPAY_FEE_INCOME_CATEGORY, amount: after.fee, description: `کارمزد اسنپ‌پی دریافتی از مشتری - سفارش #${order.number}` },
+        { type: 'INCOME', category: SALES_VAT_CATEGORY, amount: after.vat, description: `مالیات بر ارزش افزوده فروش اسنپ‌پی - سفارش #${order.number}` },
+        { type: 'EXPENSE', category: SNAPPPAY_COMMISSION_CATEGORY, amount: after.commission, description: `کمیسیون اسنپ‌پی - سفارش #${order.number}` },
+        { type: 'EXPENSE', category: INPUT_VAT_CATEGORY, amount: after.commissionVat, description: `مالیات بر ارزش افزوده کمیسیون اسنپ‌پی - سفارش #${order.number}` },
+      ];
+      const saleRow = rows.find((row: any) => row.type === 'INCOME' && row.category === 'Sales');
+      if (!saleRow) throw new Error('ردیف فروش اسنپ‌پی این سفارش یافت نشد.');
+      for (const target of targets) {
+        const matching = rows.filter((row: any) => row.type === target.type && row.category === target.category);
+        if (matching.length > 1) throw new Error('ردیف‌های اسنپ‌پی این سفارش بیش از انتظار است؛ با پشتیبانی بررسی کنید.');
+        const [row] = matching;
+        if (row && target.amount > 0) {
+          await tx.transaction.update({
+            where: { id: row.id },
+            data: { amount: new Prisma.Decimal(target.amount), amountInToman: new Prisma.Decimal(target.amount) },
+          });
+        } else if (row) {
+          await tx.transaction.delete({ where: { id: row.id } });
+        } else if (target.amount > 0) {
+          await tx.transaction.create({
+            data: {
+              type: target.type,
+              amount: new Prisma.Decimal(target.amount),
+              amountInToman: new Prisma.Decimal(target.amount),
+              currency: 'TOMAN',
+              rateSnapshot: 1,
+              accountId,
+              category: target.category,
+              description: target.description,
+              orderId,
+              customerId: order.customerId ?? undefined,
+              date: saleRow.date,
+            },
+          });
+        }
+      }
+      if (after.net !== before.net) {
+        await tx.account.update({ where: { id: accountId }, data: { balance: { increment: new Prisma.Decimal(after.net - before.net) } } });
+      }
+
+      await tx.snappPaySale.update({
+        where: { id: sale.id },
+        data: {
+          baseAmount: after.base,
+          feeAmount: after.fee,
+          vatAmount: after.vat,
+          commissionAmount: after.commission,
+          commissionVatAmount: after.commissionVat,
+        },
+      });
+      for (const [id, price] of prices) {
+        await tx.orderItem.update({ where: { id }, data: { price: new Prisma.Decimal(price) } });
+      }
+      await tx.order.update({
+        where: { id: orderId },
+        data: {
+          totalAmount: new Prisma.Decimal(newTotal),
+          discount: new Prisma.Decimal(discount),
+          paidAmount: { increment: new Prisma.Decimal(delta) },
+        },
+      });
+      // An invoice already issued follows the order.
+      await syncInvoiceWithOrder(orderId, tx);
+      return {
+        before,
+        after,
+        priceBefore: totalAmount - Number(order.discount),
+        priceAfter: newTotal - discount,
+        number: order.number as number,
+      };
+    });
+    const session = await auth();
+    await logActivity(
+      session?.user?.id,
+      'CORRECT_SNAPPPAY_AMOUNT',
+      `اصلاح مبلغ اسنپ‌پی سفارش #${correction.number}: ${fmt(correction.before.charged)} → ${fmt(correction.after.charged)} تومان (قیمت ${fmt(correction.priceBefore)} → ${fmt(correction.priceAfter)})`,
+    );
+    revalidatePath('/dashboard/sales');
+    revalidatePath(`/dashboard/sales/history/${orderId}`);
+    revalidatePath('/dashboard/accounting/snapppay');
+    const { number: _number, ...result } = correction;
+    return {
+      success: true,
+      message: `مبلغ اسنپ‌پی سفارش #${correction.number} اصلاح شد: قیمت ${fmt(correction.priceAfter)} + مالیات ${fmt(correction.after.vat)} = ${fmt(correction.after.charged)} تومان.`,
+      correction: result,
+    };
+  } catch (error) {
+    console.error('Error correcting a Snapp Pay amount:', error);
+    return { success: false, message: error instanceof Error ? error.message : 'خطا در اصلاح مبلغ اسنپ‌پی.' };
   }
 }
 

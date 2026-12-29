@@ -78,6 +78,8 @@ interface OrderData {
   snappPayAmount?: number;
   /** The tracking code Snapp Pay shows for the purchase. */
   snappPayTrackingCode?: string;
+  /** The total registered in Snapp Pay (price with VAT), when the cashier entered it: the VAT is what is left of it. */
+  snappPayCharged?: number;
 }
 
 export async function createOrder(data: OrderData) {
@@ -298,6 +300,7 @@ export async function createOrder(data: OrderData) {
         const snappRowId = await bookSnappPaySale(tx, {
           order,
           base: snappPay,
+          charged: data.snappPayCharged ? Math.round(Number(data.snappPayCharged)) : null,
           trackingCode,
           settings: snappSettings,
           date: orderDate,

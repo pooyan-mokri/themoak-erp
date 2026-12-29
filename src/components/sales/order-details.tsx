@@ -14,10 +14,12 @@ import { TransactionReceipt } from '@/components/accounting/transaction-receipt'
 import { WEBSITE_ORDER_LOCKED, formatShipTo, type SiteOrderData } from '@/lib/site-sale-data';
 import { exchangeSettlement, orderTotals } from '@/lib/order-balance';
 import { orderStatusLabel } from '@/lib/order-status';
+import { can } from '@/lib/permissions';
 
 import { InvoiceGenerator } from './invoice-generator';
 import { ReturnItemDialog } from './return-item-dialog';
 import { ExchangeItemDialog } from './exchange-item-dialog';
+import { SnappPayCorrectionDialog } from './snapppay-correction-dialog';
 import { SiteOrderCard, type SiteRefundRow } from './site-order-card';
 
 type Customer = {
@@ -119,6 +121,8 @@ type OrderWithDetails = {
     vatRate: number;
     chargedAmount: number;
     vatAmount: number;
+    commissionRate: number;
+    commissionVatRate: number;
     commissionAmount: number;
     commissionVatAmount: number;
     netAmount: number;
@@ -495,6 +499,15 @@ export function OrderDetails({ order, accounts, warehouses, returns = [], exchan
                         : `در انتظار، ${formatJalaliDate(order.snappPay.expectedPayoutDate)}`}
                     </span>
                   </div>
+                  {can(role, 'finance.manage') &&
+                    order.status !== 'CANCELLED' &&
+                    !order.snappPay.settledAt &&
+                    returns.length === 0 &&
+                    exchanges.length === 0 && (
+                      <div className="pt-1">
+                        <SnappPayCorrectionDialog orderId={order.id} sale={order.snappPay} />
+                      </div>
+                    )}
                 </div>
               )}
               {order.received && order.received.length > 0 && (
