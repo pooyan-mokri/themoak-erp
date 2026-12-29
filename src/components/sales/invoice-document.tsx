@@ -103,6 +103,8 @@ export function InvoiceDocument({
   const account = data.invoiceAccount;
   return (
     <div className="bg-white min-h-screen p-8 text-black print:p-0">
+      {/* An A4 page with a margin, whatever margin the print dialog is set to. */}
+      <style>{'@media print { @page { size: A4; margin: 12mm; } }'}</style>
       <div className="max-w-4xl mx-auto print:w-full print:max-w-none" id="invoice-content">
         {/* Print and Download Buttons */}
         <PrintOrderActions orderNumber={data.orderNumber} invoiceContentId="invoice-content" />

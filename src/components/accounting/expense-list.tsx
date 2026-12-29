@@ -23,6 +23,8 @@ import {
 import { JalaliDatePicker } from '@/components/ui/jalali-date-picker';
 import { PageHeader } from '@/components/layout/page-header';
 import { KpiCard } from '@/components/dashboard/kpi-card';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 import { deleteExpense } from '@/actions/accounting';
 import { categoryLabel as categoryName } from '@/lib/category-labels';
 import { formatJalaliDate, getStartOfJalaliYear } from '@/lib/date-utils';
@@ -180,6 +182,24 @@ export function ExpenseList({
     : toDate ? `تا ${formatJalaliDate(toDate)}`
     : 'همهٔ تاریخچه';
 
+  // Every row the view, filters and search leave, all pages.
+  const exportColumns: ExportColumn<Expense>[] = [
+    { header: 'تاریخ', value: (e) => e.date, kind: 'date' },
+    { header: 'شرح', value: (e) => e.description },
+    { header: 'دسته', value: (e) => (e.category ? categoryName(e.category) : '') },
+    { header: 'حساب', value: (e) => e.account?.name ?? (e.employee ? `حساب شخصی: ${e.employee.name}` : '') },
+    { header: 'مبلغ', value: (e) => (e.amount == null ? null : Number(e.amount)), kind: 'number' },
+    { header: 'ارز', value: (e) => currencyName(e.currency) },
+    { header: 'مبلغ (تومان)', value: (e) => (e.amountInToman == null ? null : Math.round(Number(e.amountInToman))), kind: 'money' },
+  ];
+  const exportSubtitle = [
+    period,
+    VIEWS.find((v) => v.id === view)!.label,
+    categoryFilter !== 'all' ? `دسته: ${categoryName(categoryFilter)}` : '',
+    accountFilter !== 'all' ? `حساب: ${accounts.find((a) => a.id === accountFilter)?.name ?? ''}` : '',
+    searchQuery.trim() ? `جستجو: ${searchQuery.trim()}` : '',
+  ].filter(Boolean).join(' — ');
+
   const handleSort = (field: SortField) => {
     if (sortBy === field) setSortOrder(sortOrder === 'asc' ? 'desc' : 'asc');
     else {
@@ -214,14 +234,17 @@ export function ExpenseList({
         title="هزینه‌ها"
         description={`${period} · ${fa(filtered.length)} سند`}
         actions={
-          canRecord && (
-            <Button asChild>
-              <Link href="/dashboard/accounting/expenses/new">
-                <Plus className="h-4 w-4" />
-                هزینه جدید
-              </Link>
-            </Button>
-          )
+          <>
+            <ExportMenu title="هزینه‌ها" subtitle={exportSubtitle} columns={exportColumns} rows={filtered} />
+            {canRecord && (
+              <Button asChild>
+                <Link href="/dashboard/accounting/expenses/new">
+                  <Plus className="h-4 w-4" />
+                  هزینه جدید
+                </Link>
+              </Button>
+            )}
+          </>
         }
       />
 

@@ -1,5 +1,5 @@
 import { getDeals } from '@/actions/crm';
-import { DealKanban } from '@/components/crm/deal-kanban';
+import { DealExport, DealKanban } from '@/components/crm/deal-kanban';
 import { PageHeader } from '@/components/layout/page-header';
 import { Button } from '@/components/ui/button';
 import { Plus } from 'lucide-react';
@@ -19,14 +19,17 @@ export default async function DealsPage() {
         title="فرصت‌های فروش"
         description={`${fa(open.length)} فرصت باز به ارزش ${fa(open.reduce((sum: number, d: any) => sum + Number(d.value), 0))} تومان${canManage ? ' · کارت‌ها را بین مرحله‌ها بکشید' : ''}`}
         actions={
-          canManage && (
-            <Button asChild>
-              <Link href="/dashboard/crm/deals/new">
-                <Plus className="h-4 w-4" />
-                فرصت جدید
-              </Link>
-            </Button>
-          )
+          <>
+            <DealExport deals={deals} />
+            {canManage && (
+              <Button asChild>
+                <Link href="/dashboard/crm/deals/new">
+                  <Plus className="h-4 w-4" />
+                  فرصت جدید
+                </Link>
+              </Button>
+            )}
+          </>
         }
       />
 

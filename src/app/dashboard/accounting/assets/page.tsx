@@ -2,6 +2,7 @@ import { getAssets } from '@/actions/fixed-assets';
 import Link from 'next/link';
 import { FixedAsset } from '@/lib/types';
 import { PostDepreciationButton } from '@/components/accounting/post-depreciation-button';
+import { AssetListExport } from '@/components/accounting/asset-list-export';
 
 import { formatJalaliDate } from '@/lib/date-utils';
 import { hasPermission, requireRouteAccess } from '@/lib/access';
@@ -21,14 +22,25 @@ export default async function AssetsPage() {
     <div className="space-y-6">
       <div className="flex justify-between items-center">
         <h1 className="text-2xl font-bold">دارایی‌های ثابت</h1>
-        {canManageFinance && (
-          <Link
-            href="/dashboard/accounting/assets/new"
-            className="bg-blue-600 text-white px-4 py-2 rounded-md hover:bg-blue-700 transition-colors"
-          >
-            ثبت دارایی جدید
-          </Link>
-        )}
+        <div className="flex items-center gap-2">
+          <AssetListExport
+            rows={assets.map((asset: AssetWithCurrentValue) => ({
+              name: asset.name,
+              purchaseDate: asset.purchaseDate,
+              purchasePrice: Number(asset.purchasePrice),
+              currentValue: Number(asset.currentValue),
+              usefulLife: asset.usefulLife == null ? null : Number(asset.usefulLife),
+            }))}
+          />
+          {canManageFinance && (
+            <Link
+              href="/dashboard/accounting/assets/new"
+              className="bg-blue-600 text-white px-4 py-2 rounded-md hover:bg-blue-700 transition-colors"
+            >
+              ثبت دارایی جدید
+            </Link>
+          )}
+        </div>
       </div>
 
       <div className="bg-white rounded-lg shadow overflow-hidden">

@@ -6,6 +6,8 @@ import { HandCoins, X } from 'lucide-react';
 import { getEmployeeDebtDetails } from '@/actions/accounting';
 import { Button } from '@/components/ui/button';
 import { PageHeader } from '@/components/layout/page-header';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 import { KpiCard } from '@/components/dashboard/kpi-card';
 import { cn } from '@/lib/utils';
 import { formatJalaliDate } from '@/lib/date-utils';
@@ -86,11 +88,20 @@ export function EmployeeDebtList({ debts, accounts, canManage = false, loans }: 
   const net = owed - lent;
   const peek = peekId ? debts.find((d) => d.employee.id === peekId) ?? null : null;
 
+  const exportColumns: ExportColumn<Debt>[] = [
+    { header: 'کارمند', value: (d) => d.employee.name },
+    { header: 'تلفن', value: (d) => d.employee.phone },
+    { header: 'هزینه‌ها', value: (d) => d.expenseCount, kind: 'number' },
+    { header: 'بازپرداخت‌ها', value: (d) => d.paymentCount, kind: 'number' },
+    { header: 'بدهی (تومان)', value: (d) => d.totalDebt, kind: 'money' },
+  ];
+
   return (
     <div className="space-y-4">
       <PageHeader
         title="بدهی کارمندان"
         description="هزینه‌هایی که کارمندان از جیب خود پرداخته‌اند و شرکت باید به آن‌ها برگرداند"
+        actions={<ExportMenu title="بدهی کارمندان" columns={exportColumns} rows={debts} />}
       />
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">

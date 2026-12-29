@@ -13,6 +13,8 @@ import { Input } from '@/components/ui/input';
 import { Search } from 'lucide-react';
 import { useState } from 'react';
 import { stockLevel } from '@/lib/stock-levels';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 
 interface InventoryItem {
   productId: string;
@@ -28,9 +30,13 @@ interface InventoryItem {
 interface StockListProps {
   inventory: InventoryItem[];
   canSeeCost: boolean;
+  /** The export's title, e.g. the warehouse's name. */
+  exportTitle?: string;
 }
 
-export function StockList({ inventory, canSeeCost }: StockListProps) {
+const STATUS_LABEL = { OUT: 'ناموجود', LOW: 'کم‌موجودی', OK: 'موجود' } as const;
+
+export function StockList({ inventory, canSeeCost, exportTitle = 'موجودی انبار' }: StockListProps) {
   const [searchTerm, setSearchTerm] = useState('');
 
   const filteredInventory = inventory.filter((item) =>
@@ -38,15 +44,37 @@ export function StockList({ inventory, canSeeCost }: StockListProps) {
     item.product.sku.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
+  const exportColumns: ExportColumn<InventoryItem>[] = [
+    { header: 'نام کالا', value: (item) => item.product.name },
+    { header: 'کد (SKU)', value: (item) => item.product.sku },
+    { header: 'موجودی', value: (item) => item.quantity, kind: 'number' },
+    // Cost columns only for roles that see the cost, as in the table.
+    ...(canSeeCost
+      ? ([
+          { header: 'ارزش واحد (خرید) (تومان)', value: (item) => Number(item.product.costPrice), kind: 'money' },
+          { header: 'ارزش کل (تومان)', value: (item) => Number(item.product.costPrice) * item.quantity, kind: 'money' },
+        ] satisfies ExportColumn<InventoryItem>[])
+      : []),
+    { header: 'وضعیت', value: (item) => STATUS_LABEL[stockLevel(item.quantity) as keyof typeof STATUS_LABEL] },
+  ];
+
   return (
     <div className="space-y-4">
-      <div className="relative">
-        <Search className="absolute right-3 top-3 h-4 w-4 text-muted-foreground" />
-        <Input
-          placeholder="جستجو در موجودی (نام کالا یا SKU)..."
-          value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
-          className="pr-9"
+      <div className="flex items-center gap-2">
+        <div className="relative flex-1">
+          <Search className="absolute right-3 top-3 h-4 w-4 text-muted-foreground" />
+          <Input
+            placeholder="جستجو در موجودی (نام کالا یا SKU)..."
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            className="pr-9"
+          />
+        </div>
+        <ExportMenu
+          title={exportTitle}
+          subtitle={searchTerm.trim() ? `جستجو: ${searchTerm.trim()}` : undefined}
+          columns={exportColumns}
+          rows={filteredInventory}
         />
       </div>
 

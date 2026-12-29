@@ -28,6 +28,8 @@ import { toast } from 'sonner';
 import { useRouter } from 'next/navigation';
 import { deleteInternalTransfer } from '@/actions/accounting';
 import { TransferEditDialog } from './transfer-edit-dialog';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 
 interface TransferHistoryProps {
   transfers: Array<{
@@ -60,10 +62,21 @@ export function TransferHistory({ transfers, isAdmin = false, accounts = [] }: T
     }
   };
 
+  const exportColumns: ExportColumn<TransferHistoryProps['transfers'][number]>[] = [
+    { header: 'تاریخ', value: (t) => t.date, kind: 'date' },
+    { header: 'از حساب', value: (t) => t.fromAccount },
+    { header: 'به حساب', value: (t) => t.toAccount },
+    { header: 'مبلغ', value: (t) => t.amount, kind: 'number' },
+    { header: 'ارز', value: (t) => t.currency },
+    { header: 'توضیحات', value: (t) => t.description },
+    { header: 'وضعیت سند', value: (t) => (t.complete ? '' : 'سند ناقص') },
+  ];
+
   return (
     <Card>
-      <CardHeader>
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2 space-y-0">
         <CardTitle>تاریخچه انتقال‌ها</CardTitle>
+        <ExportMenu title="انتقال‌های داخلی" columns={exportColumns} rows={transfers} />
       </CardHeader>
       <CardContent>
         {transfers.length > 0 ? (

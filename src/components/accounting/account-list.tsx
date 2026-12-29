@@ -18,6 +18,8 @@ import {
 } from '@/components/ui/alert-dialog';
 import { PageHeader } from '@/components/layout/page-header';
 import { SectionCard } from '@/components/dashboard/section-card';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 import { deleteAccount } from '@/actions/accounting';
 import { formatJalaliDate } from '@/lib/date-utils';
 import { cn } from '@/lib/utils';
@@ -98,6 +100,17 @@ export function AccountList({ accounts, canManage }: AccountListProps) {
   const shown = type === 'all' ? accounts : accounts.filter((a) => a.type === type);
   const selected = accounts.find((a) => a.id === selectedId) ?? null;
 
+  // The accounts the type chip leaves, as the cards show them.
+  const exportColumns: ExportColumn<AccountRow>[] = [
+    { header: 'نام حساب', value: (a) => a.name },
+    { header: 'نوع', value: (a) => typeOf(a.type).label },
+    { header: 'ارز', value: (a) => currencyName(a.currency) },
+    { header: 'موجودی', value: (a) => a.balance, kind: 'number' },
+    { header: 'شماره کارت', value: (a) => cardDigits(a.cardNumber) },
+    { header: 'شبا', value: (a) => a.sheba },
+    { header: 'تاریخ تعریف', value: (a) => a.createdAt, kind: 'date' },
+  ];
+
   // The money the company holds, per currency: never Toman and dollars in one sum.
   const held = useMemo(() => {
     const totals = new Map<string, number>();
@@ -132,20 +145,28 @@ export function AccountList({ accounts, canManage }: AccountListProps) {
             : `${fa(accounts.length)} حساب`
         }
         actions={
-          canManage && (
-            <>
-              <Button variant="outline" asChild>
-                <Link href="/dashboard/accounting/transfers/new">
-                  <ArrowLeftRight className="h-4 w-4" />
-                  انتقال داخلی
-                </Link>
-              </Button>
-              <Button onClick={() => setCreating(true)}>
-                <Plus className="h-4 w-4" />
-                حساب جدید
-              </Button>
-            </>
-          )
+          <>
+            <ExportMenu
+              title="حساب‌ها"
+              subtitle={type === 'all' ? undefined : `نوع: ${typeOf(type).label}`}
+              columns={exportColumns}
+              rows={shown}
+            />
+            {canManage && (
+              <>
+                <Button variant="outline" asChild>
+                  <Link href="/dashboard/accounting/transfers/new">
+                    <ArrowLeftRight className="h-4 w-4" />
+                    انتقال داخلی
+                  </Link>
+                </Button>
+                <Button onClick={() => setCreating(true)}>
+                  <Plus className="h-4 w-4" />
+                  حساب جدید
+                </Button>
+              </>
+            )}
+          </>
         }
       />
 

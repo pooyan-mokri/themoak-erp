@@ -18,6 +18,8 @@ import { useRouter } from 'next/navigation';
 import { PaymentModal } from './payment-modal';
 import { deleteConsignmentOrder, markSettlementPaidOutside } from '@/actions/consignment';
 import { formatJalaliDate } from '@/lib/date-utils';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 import {
   Select,
   SelectContent,
@@ -34,6 +36,24 @@ interface SettlementListProps {
 }
 
 const ALL_CHANNELS = 'ALL';
+
+const statusLabel = (s: any) =>
+  s.remainingAmount <= 0.01 ? 'پرداخت شده' : Number(s.paidAmount) > 0 ? 'پرداخت جزئی' : 'پرداخت نشده';
+
+const exportColumns: ExportColumn<any>[] = [
+  { header: 'شماره فاکتور', value: (s) => s.number, kind: 'number' },
+  { header: 'همکار', value: (s) => s.customer?.name || 'ناشناس' },
+  { header: 'کانال فروش', value: (s) => s.channelName },
+  { header: 'تاریخ', value: (s) => s.createdAt, kind: 'date' },
+  { header: 'اقلام', value: (s) => s.items.map((item: any) => `${item.product?.name ?? ''} × ${item.soldQuantity}`).join('، ') },
+  { header: 'فروش ناخالص (تومان)', value: (s) => Number(s.grossAmount), kind: 'money' },
+  { header: 'سهم همکار (تومان)', value: (s) => Number(s.commissionAmount), kind: 'money' },
+  { header: 'نرخ کمیسیون (٪)', value: (s) => Number(s.commissionRate) || null, kind: 'number' },
+  { header: 'سهم ما (تومان)', value: (s) => Number(s.totalAmount), kind: 'money' },
+  { header: 'پرداخت شده (تومان)', value: (s) => Number(s.paidAmount), kind: 'money' },
+  { header: 'باقی (تومان)', value: (s) => Number(s.remainingAmount), kind: 'money' },
+  { header: 'وضعیت', value: statusLabel },
+];
 
 export function SettlementList({ settlements, accounts, isAdmin = false }: SettlementListProps) {
   const router = useRouter();
@@ -88,21 +108,29 @@ export function SettlementList({ settlements, accounts, isAdmin = false }: Settl
     <Card className="mt-6">
       <CardHeader className="flex-row items-center justify-between gap-2 space-y-0">
         <CardTitle>تسویه‌های در انتظار پرداخت</CardTitle>
-        {channels.length > 1 && (
-          <Select value={channel} onValueChange={setChannel}>
-            <SelectTrigger className="w-44">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={ALL_CHANNELS}>همهٔ کانال‌ها</SelectItem>
-              {channels.map((name) => (
-                <SelectItem key={name} value={name}>
-                  {name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
+        <div className="flex items-center gap-2">
+          {channels.length > 1 && (
+            <Select value={channel} onValueChange={setChannel}>
+              <SelectTrigger className="w-44">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL_CHANNELS}>همهٔ کانال‌ها</SelectItem>
+                {channels.map((name) => (
+                  <SelectItem key={name} value={name}>
+                    {name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+          <ExportMenu
+            title="تسویه‌های در انتظار پرداخت"
+            subtitle={channel === ALL_CHANNELS ? undefined : `کانال فروش: ${channel}`}
+            columns={exportColumns}
+            rows={shown}
+          />
+        </div>
       </CardHeader>
       <CardContent>
         <Table>
@@ -170,6 +198,7 @@ export function SettlementList({ settlements, accounts, isAdmin = false }: Settl
                       </div>
                     </TableCell>
                     <TableCell>
+                      {/* Same words as the export's statusLabel. */}
                       {fullyPaid ? (
                         <Badge variant="default" className="bg-green-600">پرداخت شده</Badge>
                       ) : Number(s.paidAmount) > 0 ? (

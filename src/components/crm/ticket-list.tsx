@@ -13,6 +13,8 @@ import { Eye } from 'lucide-react';
 import Link from 'next/link';
 import { cn } from '@/lib/utils';
 import { formatJalaliDate } from '@/lib/date-utils';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 import { PILL, ticketPriority, ticketStatus } from './crm-labels';
 
 interface Ticket {
@@ -29,6 +31,20 @@ interface Ticket {
 
 interface TicketListProps {
   tickets: Ticket[];
+}
+
+const exportColumns: ExportColumn<Ticket>[] = [
+  { header: 'شماره', value: (t) => t.ticketNumber, kind: 'number' },
+  { header: 'موضوع', value: (t) => t.subject },
+  { header: 'مشتری', value: (t) => t.customer?.name },
+  { header: 'اولویت', value: (t) => ticketPriority(t.priority).label },
+  { header: 'وضعیت', value: (t) => ticketStatus(t.status).label },
+  { header: 'تاریخ ایجاد', value: (t) => t.createdAt, kind: 'date' },
+];
+
+/** «خروجی» for the support page's header (the page itself is a server component). */
+export function TicketExport({ tickets }: TicketListProps) {
+  return <ExportMenu title="پشتیبانی مشتریان" columns={exportColumns} rows={tickets} />;
 }
 
 export function TicketList({ tickets }: TicketListProps) {

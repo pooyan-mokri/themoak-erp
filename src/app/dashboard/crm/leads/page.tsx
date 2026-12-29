@@ -1,5 +1,5 @@
 import { getLeads } from '@/actions/crm';
-import { LeadList } from '@/components/crm/lead-list';
+import { LeadExport, LeadList } from '@/components/crm/lead-list';
 import { PageHeader } from '@/components/layout/page-header';
 import { Button } from '@/components/ui/button';
 import { Plus } from 'lucide-react';
@@ -16,14 +16,17 @@ export default async function LeadsPage() {
         title="سرنخ‌ها"
         description={`${leads.length.toLocaleString('fa-IR')} سرنخ · مدیریت سرنخ‌های فروش`}
         actions={
-          canManage && (
-            <Button asChild>
-              <Link href="/dashboard/crm/leads/new">
-                <Plus className="h-4 w-4" />
-                سرنخ جدید
-              </Link>
-            </Button>
-          )
+          <>
+            <LeadExport leads={leads} />
+            {canManage && (
+              <Button asChild>
+                <Link href="/dashboard/crm/leads/new">
+                  <Plus className="h-4 w-4" />
+                  سرنخ جدید
+                </Link>
+              </Button>
+            )}
+          </>
         }
       />
 

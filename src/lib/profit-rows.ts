@@ -43,8 +43,8 @@ export const PARTNER_LOAN_REPAYMENT_CATEGORY = 'بازپرداخت قرض شری
 export const PARTNER_WITHDRAWAL_CATEGORY = 'برداشت شریک';
 
 /**
- * Value added tax (src/lib/snapppay.ts) is the tax office's money passing
- * through, never revenue or expense:
+ * Value added tax (src/lib/snapppay.ts, src/lib/site-vat.ts) is the tax
+ * office's money passing through, never revenue or expense:
  *  - SALES_VAT_CATEGORY: the VAT a customer paid on top of a sale (INCOME; a
  *    refund's share comes back as EXPENSE). Owed to the tax office.
  *  - INPUT_VAT_CATEGORY: the VAT a supplier charged us, today Snapp Pay on its

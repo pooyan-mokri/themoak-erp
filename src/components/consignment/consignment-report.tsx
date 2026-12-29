@@ -22,6 +22,8 @@ import {
 import { formatJalaliDate } from '@/lib/date-utils';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 
 interface ConsignmentReportProps {
   reportData: {
@@ -69,7 +71,26 @@ interface ConsignmentReportProps {
   };
 }
 
+type PartnerRow = ConsignmentReportProps['reportData']['partners'][number];
+
 export function ConsignmentReport({ reportData }: ConsignmentReportProps) {
+  // One row per partner: the figures each partner's card shows.
+  const showValue = reportData.grandTotals.totalInventoryValue !== null;
+  const exportColumns: ExportColumn<PartnerRow>[] = [
+    { header: 'همکار', value: (p) => p.partnerName },
+    { header: 'کمیسیون', value: (p) => p.channelSummary || (p.commissionRate ? `${p.commissionRate}%` : '') },
+    { header: 'تعداد سفارشات', value: (p) => p.orderCount, kind: 'number' },
+    { header: 'تعداد محصولات', value: (p) => p.productCount, kind: 'number' },
+    { header: 'موجودی (واحد)', value: (p) => p.inventoryQuantity, kind: 'number' },
+    { header: 'کل فروش (تومان)', value: (p) => p.totalSales, kind: 'money' },
+    { header: 'پرداخت شده (تومان)', value: (p) => p.totalPaid, kind: 'money' },
+    { header: 'طلب (تومان)', value: (p) => p.totalDebt, kind: 'money' },
+    ...(showValue ? [{ header: 'ارزش موجودی (تومان)', value: (p: PartnerRow) => p.inventoryValue, kind: 'money' as const }] : []),
+    { header: 'کل کمیسیون (تومان)', value: (p) => p.totalCommissions, kind: 'money' },
+    { header: 'کمیسیون پرداخت شده (تومان)', value: (p) => p.paidCommissions, kind: 'money' },
+    { header: 'کمیسیون پرداخت نشده (تومان)', value: (p) => p.unpaidCommissions, kind: 'money' },
+  ];
+
   const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat('fa-IR').format(Math.round(amount)) + ' تومان';
   };
@@ -80,6 +101,11 @@ export function ConsignmentReport({ reportData }: ConsignmentReportProps) {
 
   return (
     <div className="space-y-6">
+      {reportData.partners.length > 0 && (
+        <div className="flex justify-end">
+          <ExportMenu title="گزارش مدیریت امانی" columns={exportColumns} rows={reportData.partners} />
+        </div>
+      )}
       {/* Grand Totals Cards */}
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         <Card className="animate-fade-in-up" style={{ animationDelay: '0.1s' }}>

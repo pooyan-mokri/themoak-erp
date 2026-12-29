@@ -8,6 +8,9 @@ import { cancelSalaryAdvance, createSalaryAdvance, getSalaryAdvances } from '@/a
 import { deleteExpense } from '@/actions/accounting';
 import { deleteEmployee } from '@/actions/employee';
 import { assertBooksAddUp, balanceOf, openAccount } from './ledger';
+import { uploadReceipt } from '@/actions/upload';
+import { readReceipt } from '@/lib/receipt-storage';
+import { INVALID_RECEIPT_MESSAGE } from '@/lib/receipt-ref';
 
 // The actions log every refusal these tests provoke on purpose.
 console.error = () => {};
@@ -212,5 +215,34 @@ test('an advance is refused for an unknown employee or account, an account that 
   assert.equal(await balanceOf('bank'), 98_000_000);
   const listed = await getSalaryAdvances();
   assert.deepEqual(listed.map((a) => [a.employee.name, a.amount, a.status]), [['سارا', 2_000_000, 'OPEN']]);
+  await assertBooksAddUp();
+});
+
+test('an advance keeps the document given with it on its money row; a bad or already-used file is refused; cancelling it deletes the file', async () => {
+  const photo = new FormData();
+  photo.append('file', new File([new Uint8Array(Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('signed request')]))], 'r', { type: 'image/png' }));
+  const uploaded: any = await uploadReceipt(photo);
+  assert.equal(uploaded.success, true, uploaded.error);
+  const ref: string = uploaded.url;
+
+  const bad = await advance({ receiptUrl: 'https://example.com/x.png' });
+  assert.deepEqual([bad.success, bad.message], [false, INVALID_RECEIPT_MESSAGE]);
+  assert.equal(await prisma.salaryAdvance.count(), 0);
+
+  const given = await advance({ receiptUrl: ref, periodMonth: '8' });
+  assert.equal(given.success, true, given.message);
+  const row = await prisma.transaction.findFirstOrThrow({ where: { category: 'Salary' } });
+  assert.equal(row.receiptUrl, ref);
+  const [listed] = await getSalaryAdvances();
+  assert.deepEqual([listed.receiptUrl, listed.transactionId], [ref, row.id]);
+
+  const reused = await advance({ receiptUrl: ref });
+  assert.equal(reused.success, false);
+  assert.match(reused.message!, /به تراکنش دیگری وصل است/);
+  assert.equal(await prisma.salaryAdvance.count(), 1);
+
+  assert.notEqual(await readReceipt(ref), null);
+  assert.equal((await cancelSalaryAdvance(listed.id)).success, true);
+  assert.equal(await readReceipt(ref), null, 'the document went with the advance');
   await assertBooksAddUp();
 });

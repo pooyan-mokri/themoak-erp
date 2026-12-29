@@ -4,6 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { BackButton } from '@/components/ui/back-button';
+import { ExchangesExport, ReturnsExport } from '@/components/sales/returns-export';
 import { formatJalaliDateTime } from '@/lib/date-utils';
 import Link from 'next/link';
 import { requireRouteAccess } from '@/lib/access';
@@ -28,8 +29,9 @@ export default async function ReturnsHistoryPage() {
 
         <TabsContent value="returns">
           <Card>
-            <CardHeader>
+            <CardHeader className="flex flex-row items-center justify-between space-y-0">
               <CardTitle>لیست عودت‌ها</CardTitle>
+              <ReturnsExport rows={returns} />
             </CardHeader>
             <CardContent>
               {returns.length === 0 ? (
@@ -76,8 +78,9 @@ export default async function ReturnsHistoryPage() {
 
         <TabsContent value="exchanges">
           <Card>
-            <CardHeader>
+            <CardHeader className="flex flex-row items-center justify-between space-y-0">
               <CardTitle>لیست تعویض‌ها</CardTitle>
+              <ExchangesExport rows={exchanges} />
             </CardHeader>
             <CardContent>
               {exchanges.length === 0 ? (

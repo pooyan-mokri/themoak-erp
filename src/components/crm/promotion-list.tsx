@@ -26,6 +26,8 @@ import { toast } from 'sonner';
 import { useState } from 'react';
 import { cn } from '@/lib/utils';
 import { formatJalaliDate } from '@/lib/date-utils';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 import { PILL, fa } from './crm-labels';
 
 interface Promotion {
@@ -46,6 +48,25 @@ interface PromotionListProps {
   promotions: Promotion[];
   /** May delete a code (sales.manage); the server checks it again. */
   canManage?: boolean;
+}
+
+const typeLabel = (type: string) => (type === 'GIFT' ? 'هدیه' : 'کد تخفیف');
+
+const exportColumns: ExportColumn<Promotion>[] = [
+  { header: 'کد تخفیف', value: (p) => p.name },
+  { header: 'نوع', value: (p) => typeLabel(p.type) },
+  { header: 'درصد تخفیف', value: (p) => (p.discountPercent ? Number(p.discountPercent) : null), kind: 'number' },
+  { header: 'مبلغ تخفیف (تومان)', value: (p) => (!p.discountPercent && p.discountAmount ? Number(p.discountAmount) : null), kind: 'money' },
+  { header: 'شروع اعتبار', value: (p) => p.startDate, kind: 'date' },
+  { header: 'اعتبار تا', value: (p) => p.endDate, kind: 'date' },
+  { header: 'وضعیت', value: (p) => (p.isActive ? 'فعال' : 'غیرفعال') },
+  { header: 'استفاده شده', value: (p) => p.usedCount, kind: 'number' },
+  { header: 'سقف استفاده', value: (p) => (p.maxUses ? p.maxUses : 'نامحدود') },
+];
+
+/** «خروجی» for the promotions page's header (the page itself is a server component). */
+export function PromotionExport({ promotions }: Pick<PromotionListProps, 'promotions'>) {
+  return <ExportMenu title="کدهای تخفیف و کمپین‌ها" columns={exportColumns} rows={promotions} />;
 }
 
 export function PromotionList({ promotions, canManage = true }: PromotionListProps) {
@@ -89,7 +110,7 @@ export function PromotionList({ promotions, canManage = true }: PromotionListPro
               <TableRow key={promo.id}>
                 <TableCell className="font-mono font-bold">{promo.name}</TableCell>
                 <TableCell>
-                  {promo.type === 'DISCOUNT' ? 'کد تخفیف' : promo.type === 'GIFT' ? 'هدیه' : 'کد تخفیف'}
+                  {typeLabel(promo.type)}
                 </TableCell>
                 <TableCell className="text-end">
                   {promo.discountPercent

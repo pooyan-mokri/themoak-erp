@@ -1,5 +1,5 @@
 import { getTickets } from '@/actions/crm';
-import { TicketList } from '@/components/crm/ticket-list';
+import { TicketExport, TicketList } from '@/components/crm/ticket-list';
 import { PageHeader } from '@/components/layout/page-header';
 import { Button } from '@/components/ui/button';
 import { Plus } from 'lucide-react';
@@ -17,14 +17,17 @@ export default async function SupportPage() {
         title="پشتیبانی مشتریان"
         description={`${open.toLocaleString('fa-IR')} تیکت باز یا در حال بررسی از ${tickets.length.toLocaleString('fa-IR')}`}
         actions={
-          canManage && (
-            <Button asChild>
-              <Link href="/dashboard/crm/support/new">
-                <Plus className="h-4 w-4" />
-                تیکت جدید
-              </Link>
-            </Button>
-          )
+          <>
+            <TicketExport tickets={tickets} />
+            {canManage && (
+              <Button asChild>
+                <Link href="/dashboard/crm/support/new">
+                  <Plus className="h-4 w-4" />
+                  تیکت جدید
+                </Link>
+              </Button>
+            )}
+          </>
         }
       />
 

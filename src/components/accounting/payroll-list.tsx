@@ -7,6 +7,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { PayrollPaymentForm } from './payroll-payment-form';
 import { PayrollEditDialog } from './payroll-edit-dialog';
 import { cn } from '@/lib/utils';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 import { currentPeriod, payrollStatus, periodKey, periodLabel, runStatus } from './payroll-periods';
 
 export interface Payroll {
@@ -127,6 +129,20 @@ export function PayrollList({
   const rows = payrolls.filter(
     (p) => currentView.match(p) && (!period || periodKey(p.periodYear, p.periodMonth) === period),
   );
+
+  const exportColumns: ExportColumn<Payroll>[] = [
+    { header: 'کارمند', value: (p) => p.employee.name },
+    { header: 'دوره', value: (p) => periodLabel(p.periodYear, p.periodMonth) },
+    { header: 'حقوق پایه (تومان)', value: (p) => p.amount, kind: 'money' },
+    { header: 'پاداش (تومان)', value: (p) => p.bonuses || 0, kind: 'money' },
+    { header: 'کسورات (تومان)', value: (p) => p.deductions || 0, kind: 'money' },
+    { header: 'مساعده (تومان)', value: (p) => p.advances ?? 0, kind: 'money' },
+    { header: 'خالص (تومان)', value: (p) => p.netAmount, kind: 'money' },
+    { header: 'پرداخت شده (تومان)', value: (p) => p.paidAmount, kind: 'money' },
+    { header: 'باقیمانده (تومان)', value: (p) => Math.max(0, remainingAmount(p)), kind: 'money' },
+    { header: 'وضعیت', value: (p) => payrollStatus(p.status).label },
+    { header: 'توضیحات', value: (p) => p.description },
+  ];
 
   return (
     <>
@@ -250,6 +266,15 @@ export function PayrollList({
             </Button>
           )}
           <span className="ms-auto text-xs text-muted-foreground">مبلغ‌ها به تومان</span>
+          <ExportMenu
+            title="فیش‌های حقوقی"
+            subtitle={
+              [periodRun ? periodLabel(periodRun.year, periodRun.month) : '', view === 'all' ? '' : currentView.label].filter(Boolean).join(' — ') ||
+              undefined
+            }
+            columns={exportColumns}
+            rows={rows}
+          />
         </div>
 
         <div className="overflow-hidden rounded-lg border bg-card">

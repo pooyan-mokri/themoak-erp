@@ -11,6 +11,8 @@ import {
 } from '@/components/ui/table';
 import { Badge } from '@/components/ui/badge';
 import { AlertTriangle, Package, TrendingUp, Warehouse } from 'lucide-react';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 
 interface InventoryReportProps {
   report: {
@@ -65,6 +67,37 @@ interface InventoryReportProps {
     }>;
   };
 }
+
+type Report = InventoryReportProps['report'];
+type TopProduct = Report['topProductsByQuantity'][number];
+
+const warehouseColumns: ExportColumn<Report['warehouseDistribution'][number]>[] = [
+  { header: 'انبار', value: (w) => w.warehouseName },
+  { header: 'تعداد کل', value: (w) => w.quantity, kind: 'number' },
+  { header: 'ارزش کل (تومان)', value: (w) => w.value, kind: 'money' },
+];
+const lowStockColumns: ExportColumn<Report['lowStockItems'][number]>[] = [
+  { header: 'محصول', value: (i) => i.productName },
+  { header: 'SKU', value: (i) => i.sku },
+  { header: 'انبار', value: (i) => i.warehouseName },
+  { header: 'موجودی', value: (i) => i.quantity, kind: 'number' },
+  { header: 'قیمت خرید (تومان)', value: (i) => i.costPrice, kind: 'money' },
+  { header: 'ارزش (تومان)', value: (i) => i.value, kind: 'money' },
+];
+const outOfStockColumns: ExportColumn<Report['outOfStockItems'][number]>[] = [
+  { header: 'محصول', value: (i) => i.productName },
+  { header: 'SKU', value: (i) => i.sku },
+  { header: 'انبار', value: (i) => i.warehouseName },
+  { header: 'قیمت خرید (تومان)', value: (i) => i.costPrice, kind: 'money' },
+  { header: 'قیمت فروش (تومان)', value: (i) => i.sellPrice, kind: 'money' },
+];
+const topColumns: ExportColumn<TopProduct>[] = [
+  { header: 'رتبه', value: (_, index) => index + 1, kind: 'number' },
+  { header: 'محصول', value: (i) => i.productName },
+  { header: 'SKU', value: (i) => i.sku },
+  { header: 'تعداد', value: (i) => i.quantity, kind: 'number' },
+  { header: 'ارزش کل (تومان)', value: (i) => i.value, kind: 'money' },
+];
 
 export function InventoryReport({ report }: InventoryReportProps) {
   const formatCurrency = (amount: number) => {
@@ -134,14 +167,17 @@ export function InventoryReport({ report }: InventoryReportProps) {
 
       {/* Warehouse Distribution */}
       <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Warehouse className="h-5 w-5" />
-            توزیع موجودی بین انبارها
-          </CardTitle>
-          <CardDescription>
-            توزیع موجودی و ارزش کالاها در هر انبار
-          </CardDescription>
+        <CardHeader className="flex flex-row items-start justify-between gap-2 space-y-0">
+          <div className="space-y-1.5">
+            <CardTitle className="flex items-center gap-2">
+              <Warehouse className="h-5 w-5" />
+              توزیع موجودی بین انبارها
+            </CardTitle>
+            <CardDescription>
+              توزیع موجودی و ارزش کالاها در هر انبار
+            </CardDescription>
+          </div>
+          <ExportMenu title="توزیع موجودی بین انبارها" columns={warehouseColumns} rows={report.warehouseDistribution} />
         </CardHeader>
         <CardContent>
           <Table>
@@ -176,14 +212,17 @@ export function InventoryReport({ report }: InventoryReportProps) {
       {/* Low Stock Items */}
       {report.lowStockItems.length > 0 && (
         <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-orange-600">
-              <AlertTriangle className="h-5 w-5" />
-              محصولات با موجودی کم
-            </CardTitle>
-            <CardDescription>
-              ردیف‌های انبار با موجودی ۱ تا ۳ عدد
-            </CardDescription>
+          <CardHeader className="flex flex-row items-start justify-between gap-2 space-y-0">
+            <div className="space-y-1.5">
+              <CardTitle className="flex items-center gap-2 text-orange-600">
+                <AlertTriangle className="h-5 w-5" />
+                محصولات با موجودی کم
+              </CardTitle>
+              <CardDescription>
+                ردیف‌های انبار با موجودی ۱ تا ۳ عدد
+              </CardDescription>
+            </div>
+            <ExportMenu title="محصولات با موجودی کم" columns={lowStockColumns} rows={report.lowStockItems} />
           </CardHeader>
           <CardContent>
             <Table>
@@ -221,14 +260,17 @@ export function InventoryReport({ report }: InventoryReportProps) {
       {/* Out of Stock Items */}
       {report.outOfStockItems.length > 0 && (
         <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-red-600">
-              <AlertTriangle className="h-5 w-5" />
-              محصولات بدون موجودی
-            </CardTitle>
-            <CardDescription>
-              محصولاتی که در انبار موجودی ندارند
-            </CardDescription>
+          <CardHeader className="flex flex-row items-start justify-between gap-2 space-y-0">
+            <div className="space-y-1.5">
+              <CardTitle className="flex items-center gap-2 text-red-600">
+                <AlertTriangle className="h-5 w-5" />
+                محصولات بدون موجودی
+              </CardTitle>
+              <CardDescription>
+                محصولاتی که در انبار موجودی ندارند
+              </CardDescription>
+            </div>
+            <ExportMenu title="محصولات بدون موجودی" columns={outOfStockColumns} rows={report.outOfStockItems} />
           </CardHeader>
           <CardContent>
             <Table>
@@ -260,14 +302,17 @@ export function InventoryReport({ report }: InventoryReportProps) {
       {/* Top Products by Quantity */}
       {report.topProductsByQuantity.length > 0 && (
         <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Package className="h-5 w-5" />
-              محصولات با بیشترین موجودی (تعداد)
-            </CardTitle>
-            <CardDescription>
-              ۱۰ محصول با بیشترین تعداد موجودی
-            </CardDescription>
+          <CardHeader className="flex flex-row items-start justify-between gap-2 space-y-0">
+            <div className="space-y-1.5">
+              <CardTitle className="flex items-center gap-2">
+                <Package className="h-5 w-5" />
+                محصولات با بیشترین موجودی (تعداد)
+              </CardTitle>
+              <CardDescription>
+                ۱۰ محصول با بیشترین تعداد موجودی
+              </CardDescription>
+            </div>
+            <ExportMenu title="محصولات با بیشترین موجودی (تعداد)" columns={topColumns} rows={report.topProductsByQuantity} />
           </CardHeader>
           <CardContent>
             <Table>
@@ -301,14 +346,17 @@ export function InventoryReport({ report }: InventoryReportProps) {
       {/* Top Products by Value */}
       {report.topProductsByValue.length > 0 && (
         <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <TrendingUp className="h-5 w-5" />
-              محصولات با بیشترین ارزش موجودی
-            </CardTitle>
-            <CardDescription>
-              ۱۰ محصول با بیشترین ارزش موجودی
-            </CardDescription>
+          <CardHeader className="flex flex-row items-start justify-between gap-2 space-y-0">
+            <div className="space-y-1.5">
+              <CardTitle className="flex items-center gap-2">
+                <TrendingUp className="h-5 w-5" />
+                محصولات با بیشترین ارزش موجودی
+              </CardTitle>
+              <CardDescription>
+                ۱۰ محصول با بیشترین ارزش موجودی
+              </CardDescription>
+            </div>
+            <ExportMenu title="محصولات با بیشترین ارزش موجودی" columns={topColumns} rows={report.topProductsByValue} />
           </CardHeader>
           <CardContent>
             <Table>

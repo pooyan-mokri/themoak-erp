@@ -4,7 +4,7 @@ import { hasPermission, requireRouteAccess } from '@/lib/access';
 
 /**
  * سفارش‌ها و فروش: نماهای سریع، جستجو و فیلتر، انتخاب چندتایی، پنل جزئیات کنار
- * جدول، ثبت پرداخت، لغو سفارش و خروجی اکسل.
+ * جدول، ثبت پرداخت، لغو سفارش و خروجی اکسل و PDF.
  */
 export default async function SalesHistoryPage() {
   await requireRouteAccess('/dashboard/sales');

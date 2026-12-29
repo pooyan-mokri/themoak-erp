@@ -22,6 +22,20 @@ import { CheckCircle2, PackagePlus, Eye } from 'lucide-react';
 import { toast } from 'sonner';
 import { formatJalaliDate } from '@/lib/date-utils';
 import { repairCancelledOrderStock, type LostStockOrder } from '@/actions/lost-stock';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
+
+type ExportRow = { order: LostStockOrder; line: LostStockOrder['lines'][number] };
+
+// One row per unreturned line, with its order.
+const exportColumns: ExportColumn<ExportRow>[] = [
+  { header: 'شماره سفارش', value: (r) => r.order.number, kind: 'number' },
+  { header: 'مشتری', value: (r) => r.order.customerName },
+  { header: 'تاریخ', value: (r) => r.order.createdAt, kind: 'date' },
+  { header: 'محصول', value: (r) => r.line.productName },
+  { header: 'کد کالا', value: (r) => r.line.sku },
+  { header: 'تعداد بازنگشته', value: (r) => r.line.quantity, kind: 'number' },
+];
 
 export function LostStockList({ orders, isAdmin }: { orders: LostStockOrder[]; isAdmin: boolean }) {
   const router = useRouter();
@@ -70,6 +84,14 @@ export function LostStockList({ orders, isAdmin }: { orders: LostStockOrder[]; i
             <div className="text-xs text-muted-foreground mt-1">عدد کالای بازنگشته</div>
           </CardContent>
         </Card>
+      </div>
+
+      <div className="flex justify-end">
+        <ExportMenu
+          title="موجودی بازنگشته"
+          columns={exportColumns}
+          rows={() => orders.flatMap((order) => order.lines.map((line) => ({ order, line })))}
+        />
       </div>
 
       {orders.map((order) => (

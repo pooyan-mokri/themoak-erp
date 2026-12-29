@@ -8,6 +8,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { formatJalaliDate } from '@/lib/date-utils';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 import { cn } from '@/lib/utils';
 import { CURRENCY_LABELS, PAID_AT_RATE_NOTE, PURCHASE_STATUSES, awaitsReceipt, foreignTotalOf, isOpen, payableOf, purchaseStatus, tomanValueOf } from './purchase-figures';
 
@@ -85,6 +87,32 @@ export function OrderList({ orders, canSeeFinance }: OrderListProps) {
   const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const pageRows = rows.slice(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE);
 
+  // The columns the table shows; money only for finance viewers, as there.
+  const exportColumns: ExportColumn<PurchaseOrder>[] = [
+    { header: 'شماره', value: (o) => `PO-${o.number}` },
+    { header: 'تامین‌کننده', value: (o) => o.supplier.name },
+    { header: 'اقلام (ردیف)', value: (o) => o.items.length, kind: 'number' },
+    { header: 'تعداد (عدد)', value: (o) => o.items.reduce((sum: number, i: any) => sum + (i.quantity ?? 0), 0), kind: 'number' },
+    ...(canSeeFinance
+      ? ([
+          { header: 'مبلغ کل (تومان)', value: (o) => (foreignTotalOf(o) ? null : tomanValueOf(o)), kind: 'money' },
+          { header: 'مبلغ ارزی', value: (o) => foreignTotalOf(o)?.amount, kind: 'number' },
+          { header: 'ارز', value: (o) => { const f = foreignTotalOf(o); return f ? CURRENCY_LABELS[f.currency] ?? f.currency : null; } },
+          { header: 'مانده پرداخت (تومان)', value: (o) => payableOf(o) ?? 0, kind: 'money' },
+        ] satisfies ExportColumn<PurchaseOrder>[])
+      : []),
+    { header: 'وضعیت', value: (o) => purchaseStatus(o.status).label },
+    { header: 'تاریخ ثبت', value: (o) => o.createdAt, kind: 'date' },
+  ];
+  const exportSubtitle =
+    [
+      view === 'all' ? '' : currentView.label,
+      status === 'all' ? '' : `وضعیت: ${purchaseStatus(status).label}`,
+      query.trim() ? `جستجو: ${query.trim()}` : '',
+    ]
+      .filter(Boolean)
+      .join(' — ') || undefined;
+
   const SortHead = ({ k, children, end }: { k: SortKey; children: React.ReactNode; end?: boolean }) => (
     <th className={cn('h-9 bg-secondary px-3 text-xs font-normal text-muted-foreground', end ? 'text-end' : 'text-start')}>
       <button
@@ -133,6 +161,7 @@ export function OrderList({ orders, canSeeFinance }: OrderListProps) {
           <Search className="pointer-events-none absolute start-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="شماره، تامین‌کننده یا کالا" className="ps-8" />
         </div>
+        <ExportMenu title="سفارش‌های خرید" subtitle={exportSubtitle} columns={exportColumns} rows={rows} />
       </div>
 
       <div className="overflow-hidden rounded-lg border bg-card">

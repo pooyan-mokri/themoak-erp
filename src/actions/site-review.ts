@@ -9,6 +9,8 @@ import { inAccountCurrency } from '@/lib/balance-reconciliation';
 import { DUPLICATE_REQUEST_MESSAGE, isDuplicateRequest, readRequestId } from '@/lib/request-id';
 import { syncInvoiceWithOrder } from '@/lib/sales-records';
 import { paymentStatusFor } from '@/lib/site-sale';
+import { SALES_VAT_CATEGORY } from '@/lib/profit-rows';
+import { siteVatLeft, vatHeldOn, vatShare } from '@/lib/site-vat';
 import {
   SITE_DECISION_KEPT,
   SITE_DECISION_RECEIVED,
@@ -50,9 +52,9 @@ export type SiteReviewRow = {
     sitePaid: number;
     /** Refunds the site reported. */
     siteRefunded: number;
-    /** What the ERP holds for the order (Order.paidAmount). */
+    /** What the ERP holds for the order: Order.paidAmount and the VAT paid with it (src/lib/site-vat.ts). */
     held: number;
-    /** What the order still owes. */
+    /** What the order still owes, its VAT included. */
     owed: number;
   } | null;
   /** Decisions already recorded here, e.g. a partial refund. */
@@ -100,8 +102,11 @@ export async function getSitePaymentsToReview(): Promise<SiteReviewRow[]> {
     if (!data) continue;
     const history = data.history ?? [];
     const cancelled = order.status === 'CANCELLED';
-    const held = Number(order.paidAmount);
-    const owed = Math.max(0, Number(order.totalAmount) - Number(order.discount) - held);
+    const vatHeld = (data.vat ?? 0) > 0 ? await vatHeldOn(prisma, order.id) : 0;
+    const held = Number(order.paidAmount) + vatHeld;
+    const vatDue = cancelled ? 0 : Math.max(0, siteVatLeft(data) - vatHeld);
+    const owed =
+      Math.max(0, Number(order.totalAmount) - Number(order.discount) - Number(order.paidAmount)) + vatDue;
     const unreal = unrealPayment(data.payment);
     const payment =
       unreal === 'sandbox'
@@ -242,14 +247,24 @@ async function bookSiteMoney(input: MoneyDecision, direction: 'refund' | 'receip
       const discount = Number(order.discount);
       let paid = Number(order.paidAmount);
       let totalAmount = Number(order.totalAmount);
-      if (refund && amount > paid) {
-        throw new Error(`مبلغ بازپرداخت از پولی که ERP از این سفارش نگه داشته (${fa(paid)} تومان) بیشتر است.`);
+      // The VAT paid with the order is held apart from its price (src/lib/site-vat.ts).
+      const vatHeld = (data.vat ?? 0) > 0 ? await vatHeldOn(tx, order.id) : 0;
+      const held = paid + vatHeld;
+      if (refund && amount > held) {
+        throw new Error(`مبلغ بازپرداخت از پولی که ERP از این سفارش نگه داشته (${fa(held)} تومان) بیشتر است.`);
       }
-      if (!refund) {
+      let vatPart = 0;
+      if (refund) {
+        vatPart = vatShare(amount, held, vatHeld);
+      } else {
         if (order.status === 'CANCELLED') throw new Error('این سفارش لغو شده است؛ برای آن دریافت ثبت نمی‌شود.');
-        const owed = totalAmount - discount - paid;
-        if (amount > owed) throw new Error(`مبلغ دریافت از ماندهٔ سفارش (${fa(Math.max(0, owed))} تومان) بیشتر است.`);
+        const goodsOwed = Math.max(0, totalAmount - discount - paid);
+        const vatDue = Math.max(0, siteVatLeft(data) - vatHeld);
+        const owed = goodsOwed + vatDue;
+        if (amount > owed) throw new Error(`مبلغ دریافت از ماندهٔ سفارش (${fa(owed)} تومان) بیشتر است.`);
+        vatPart = vatShare(amount, owed, vatDue);
       }
+      const goodsPart = amount - vatPart;
 
       const [account] = await tx.$queryRaw`
         SELECT id, name, type, currency FROM "Account" WHERE id = ${input.accountId} FOR UPDATE`;
@@ -257,40 +272,56 @@ async function bookSiteMoney(input: MoneyDecision, direction: 'refund' | 'receip
       if (account.type === 'EXPENSE') {
         throw new Error('حساب هزینه پول نقد ندارد؛ حساب بانکی یا صندوقی را انتخاب کنید که پول واقعاً از آن رفت یا به آن آمد.');
       }
-      const converted = await inAccountCurrency(tx, account, amount);
-      const row = await tx.transaction.create({
-        data: {
-          type: refund ? 'EXPENSE' : 'INCOME',
-          category: refund ? 'Return' : 'Sales',
-          accountId: account.id,
-          amount: new Prisma.Decimal(converted.amount),
-          currency: account.currency,
-          rateSnapshot: new Prisma.Decimal(converted.rate),
-          amountInToman: new Prisma.Decimal(amount),
-          customerId: order.customerId ?? undefined,
-          orderId: order.id,
-          clientRequestId: requestId ?? undefined,
-          date: new Date(),
-          description: `${refund ? 'بازپرداخت' : 'دریافت پول'} سفارش سایت ${order.siteReference} (ثبت در ERP) - ${note}`,
-          tags: ['website'],
-        },
-      });
-      await tx.account.update({
-        where: { id: account.id },
-        data: {
-          balance: refund
-            ? { decrement: new Prisma.Decimal(converted.amount) }
-            : { increment: new Prisma.Decimal(converted.amount) },
-        },
-      });
+      const ids: string[] = [];
+      const book = async (category: string, toman: number, description: string) => {
+        const converted = await inAccountCurrency(tx, account, toman);
+        const row = await tx.transaction.create({
+          data: {
+            type: refund ? 'EXPENSE' : 'INCOME',
+            category,
+            accountId: account.id,
+            amount: new Prisma.Decimal(converted.amount),
+            currency: account.currency,
+            rateSnapshot: new Prisma.Decimal(converted.rate),
+            amountInToman: new Prisma.Decimal(toman),
+            customerId: order.customerId ?? undefined,
+            orderId: order.id,
+            // The first row carries the submission's id (src/lib/request-id.ts).
+            clientRequestId: ids.length === 0 ? requestId ?? undefined : undefined,
+            date: new Date(),
+            description,
+            tags: ['website'],
+          },
+        });
+        ids.push(row.id);
+        await tx.account.update({
+          where: { id: account.id },
+          data: {
+            balance: refund
+              ? { decrement: new Prisma.Decimal(converted.amount) }
+              : { increment: new Prisma.Decimal(converted.amount) },
+          },
+        });
+        return row;
+      };
+      const label = `${refund ? 'بازپرداخت' : 'دریافت پول'} سفارش سایت ${order.siteReference} (ثبت در ERP) - ${note}`;
+      if (goodsPart > 0) await book(refund ? 'Return' : 'Sales', goodsPart, label);
+      if (vatPart > 0) {
+        await book(
+          SALES_VAT_CATEGORY,
+          vatPart,
+          `${refund ? 'برگشت مالیات بر ارزش افزوده' : 'مالیات بر ارزش افزوده'} سفارش سایت ${order.siteReference} (ثبت در ERP) - ${note}`,
+        );
+      }
+      const row = { id: ids[0] };
 
       if (refund) {
-        paid -= amount;
+        paid -= goodsPart;
         // A void sale owes nothing. A live one is back to where it was before
         // the money was booked: owed, until it is paid or the site cancels it.
         if (order.status === 'CANCELLED') totalAmount = discount + paid;
       } else {
-        paid += amount;
+        paid += goodsPart;
       }
       await tx.order.update({
         where: { id: order.id },
@@ -357,7 +388,7 @@ export async function markSiteOrderKept(input: { orderId: string; note: string }
   try {
     await prisma.$transaction(async (tx: any) => {
       const { order, data } = await lockedSiteOrder(tx, input.orderId);
-      const held = Number(order.paidAmount);
+      const held = Number(order.paidAmount) + ((data.vat ?? 0) > 0 ? await vatHeldOn(tx, order.id) : 0);
       if (held <= 0) throw new Error('پولی از این سفارش در ERP نمانده است.');
       await tx.order.update({
         where: { id: order.id },

@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import Link from 'next/link';
 import { Plus, Package, Calendar, Users } from 'lucide-react';
 import { CreateAuditDialog } from '@/components/inventory/create-audit-dialog';
+import { AuditListExport } from '@/components/inventory/audit-list-export';
 import { requireRouteAccess } from '@/lib/access';
 
 export default async function InventoryAuditsPage() {
@@ -44,7 +45,20 @@ export default async function InventoryAuditsPage() {
             مدیریت و پیگیری عملیات انبارگردانی
           </p>
         </div>
-        <CreateAuditDialog warehouses={warehouses} />
+        <div className="flex items-center gap-2">
+          <AuditListExport
+            rows={audits.map((audit: any) => ({
+              auditNumber: audit.auditNumber,
+              status: audit.status,
+              warehouseName: audit.warehouse.name,
+              items: audit._count.items,
+              teams: audit._count.teams,
+              createdAt: new Date(audit.createdAt).toISOString(),
+              description: audit.description ?? null,
+            }))}
+          />
+          <CreateAuditDialog warehouses={warehouses} />
+        </div>
       </div>
 
       <div className="grid gap-4">

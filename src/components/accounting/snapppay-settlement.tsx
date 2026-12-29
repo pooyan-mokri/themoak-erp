@@ -16,12 +16,44 @@ import { accountLabel } from '@/lib/account-label';
 import { JalaliDatePicker } from '@/components/ui/jalali-date-picker';
 import { ReceiptUpload } from '@/components/accounting/receipt-upload';
 import { useRequestId } from '@/components/ui/request-id';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 import { formatJalaliDate } from '@/lib/date-utils';
 import { recordSnappPaySettlement, undoSnappPaySettlement } from '@/actions/snapppay';
-import type { SnappPayOverview as Overview, SnappPayVatReport as VatReport } from '@/actions/snapppay';
+import type {
+  SnappPayOverview as Overview,
+  SnappPayPendingSale,
+  SnappPaySettlementRow,
+  SnappPayVatReport as VatReport,
+} from '@/actions/snapppay';
 
 const fa = (n: number) => Math.round(n).toLocaleString('fa-IR');
 const dayKey = (date: Date | string) => new Date(date).toISOString().slice(0, 10);
+
+const pendingColumns: ExportColumn<SnappPayPendingSale>[] = [
+  { header: 'تاریخ واریز', value: (sale) => sale.expectedPayoutDate, kind: 'date' },
+  { header: 'سفارش', value: (sale) => sale.orderNumber, kind: 'number' },
+  { header: 'تاریخ فروش', value: (sale) => sale.saleDate, kind: 'date' },
+  { header: 'مشتری', value: (sale) => sale.customerName },
+  { header: 'کد پیگیری', value: (sale) => sale.trackingCode },
+  { header: 'مبلغ فاکتور (تومان)', value: (sale) => sale.charged, kind: 'money' },
+  { header: 'کمیسیون و مالیات آن (تومان)', value: (sale) => sale.commission + sale.commissionVat, kind: 'money' },
+  { header: 'خالص (تومان)', value: (sale) => sale.net, kind: 'money' },
+];
+
+const settlementColumns: ExportColumn<SnappPaySettlementRow>[] = [
+  { header: 'تاریخ', value: (row) => row.date, kind: 'date' },
+  { header: 'حساب', value: (row) => row.accountName },
+  { header: 'فروش‌ها', value: (row) => row.salesCount, kind: 'number' },
+  { header: 'مورد انتظار (تومان)', value: (row) => row.expectedAmount, kind: 'money' },
+  { header: 'واریزشده (تومان)', value: (row) => row.receivedAmount, kind: 'money' },
+  {
+    header: 'مغایرت (تومان)',
+    value: (row) => (Math.abs(row.receivedAmount - row.expectedAmount) > 0.5 ? row.receivedAmount - row.expectedAmount : 0),
+    kind: 'money',
+  },
+  { header: 'توضیح', value: (row) => row.note },
+];
 
 function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
@@ -168,7 +200,11 @@ export function SnappPaySettlementPage({
         />
       </div>
 
-      <SectionCard title="در انتظار واریز" count={fa(pending.length)}>
+      <SectionCard
+        title="در انتظار واریز"
+        count={fa(pending.length)}
+        aside={<ExportMenu title="فروش‌های اسنپ‌پی در انتظار واریز" columns={pendingColumns} rows={pending} />}
+      >
         {groups.length === 0 ? (
           <p className="py-6 text-center text-[13px] text-muted-foreground">همهٔ فروش‌های اسنپ‌پی تسویه شده‌اند.</p>
         ) : (
@@ -322,7 +358,11 @@ export function SnappPaySettlementPage({
         </SectionCard>
       )}
 
-      <SectionCard title="واریزهای ثبت‌شده" count={fa(settlements.length)}>
+      <SectionCard
+        title="واریزهای ثبت‌شده"
+        count={fa(settlements.length)}
+        aside={<ExportMenu title="واریزهای اسنپ‌پی" columns={settlementColumns} rows={settlements} />}
+      >
         {settlements.length === 0 ? (
           <p className="py-4 text-center text-[13px] text-muted-foreground">هنوز واریزی ثبت نشده است.</p>
         ) : (

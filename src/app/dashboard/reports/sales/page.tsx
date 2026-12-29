@@ -59,6 +59,7 @@ export default async function SalesReportsPage({
           salesByProduct,
           salesByCustomer,
         }}
+        rangeLabel={`${period ? `${period.label} · ` : ''}${jalaliFull(startDate.getTime())} تا ${jalaliFull(endDate.getTime())}`}
       />
     </div>
   );

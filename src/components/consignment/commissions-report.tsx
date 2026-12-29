@@ -12,6 +12,8 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { DollarSign, Users, FileText } from 'lucide-react';
 import { formatJalaliDate } from '@/lib/date-utils';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 
 interface ConsignmentCommissionsReportProps {
   reportData: {
@@ -43,13 +45,34 @@ interface ConsignmentCommissionsReportProps {
   };
 }
 
+type Partner = ConsignmentCommissionsReportProps['reportData']['report'][number];
+type CommissionExportRow = Partner['commissions'][number] & { partner: Partner['customer'] };
+
+const exportColumns: ExportColumn<CommissionExportRow>[] = [
+  { header: 'همکار', value: (r) => r.partner?.name },
+  { header: 'شماره فاکتور', value: (r) => r.orderNumber, kind: 'number' },
+  { header: 'تاریخ', value: (r) => r.createdAt, kind: 'date' },
+  { header: 'فروش ناخالص (تومان)', value: (r) => r.orderAmount, kind: 'money' },
+  { header: 'کانال فروش', value: (r) => r.channelName },
+  { header: 'درصد کمیسیون', value: (r) => r.commissionRate, kind: 'number' },
+  { header: 'مبلغ طلب (مانده) (تومان)', value: (r) => r.commissionAmount, kind: 'money' },
+];
+
 export function ConsignmentCommissionsReport({ reportData }: ConsignmentCommissionsReportProps) {
+  // Every open invoice of every partner, one row each, in the order the cards show them.
+  const exportRows = () =>
+    reportData.report.flatMap((p) => p.commissions.map((c) => ({ ...c, partner: p.customer })));
   const formatCurrency = (amount: number) =>
     new Intl.NumberFormat('fa-IR').format(Math.round(amount)) + ' تومان';
   const formatNumber = (num: number) => new Intl.NumberFormat('fa-IR').format(num);
 
   return (
     <div className="space-y-6">
+      {reportData.report.length > 0 && (
+        <div className="flex justify-end">
+          <ExportMenu title="گزارش کمیسیون همکاران امانی" columns={exportColumns} rows={exportRows} />
+        </div>
+      )}
       <div className="grid gap-4 md:grid-cols-3">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">

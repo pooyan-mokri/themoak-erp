@@ -12,6 +12,8 @@ import {
 } from '@/components/ui/table';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 
 interface Supplier {
   id: string;
@@ -51,9 +53,30 @@ export function SupplierList({ suppliers, openOrders = {}, balances }: SupplierL
     return balances ? [...list].sort((a, b) => (balances[b.id] ?? 0) - (balances[a.id] ?? 0)) : list;
   }, [suppliers, balances, query]);
 
+  const exportColumns: ExportColumn<Supplier>[] = [
+    { header: 'نام', value: (s) => s.name },
+    { header: 'تلفن', value: (s) => s.phone },
+    { header: 'ایمیل', value: (s) => s.email },
+    { header: 'آدرس', value: (s) => s.address },
+    { header: 'سفارش‌ها', value: (s) => s._count?.orders || 0, kind: 'number' },
+    { header: 'باز', value: (s) => openOrders[s.id] ?? 0, kind: 'number' },
+    ...(balances
+      ? [{ header: 'مانده پرداخت (تومان)', value: (s: Supplier) => balances[s.id] ?? 0, kind: 'money' as const }]
+      : []),
+    ...(showCredit
+      ? [{ header: 'طلب از تأمین‌کننده (تومان)', value: (s: Supplier) => s.creditBalance ?? 0, kind: 'money' as const }]
+      : []),
+  ];
+
   return (
     <div className="space-y-3">
-      <div className="flex justify-end">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <ExportMenu
+          title="تامین‌کنندگان"
+          subtitle={query.trim() ? `جستجو: ${query.trim()}` : undefined}
+          columns={exportColumns}
+          rows={rows}
+        />
         <div className="relative w-full sm:w-64">
           <Search className="pointer-events-none absolute start-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="نام، تلفن یا ایمیل" className="ps-8" />

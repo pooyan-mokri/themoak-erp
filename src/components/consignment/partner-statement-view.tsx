@@ -27,6 +27,8 @@ import {
 } from '@/components/ui/table';
 import { formatJalaliDate } from '@/lib/date-utils';
 import { channelSummary } from '@/lib/consignment-channels';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 
 interface Partner {
   id: string;
@@ -39,6 +41,25 @@ type Statement = Awaited<ReturnType<typeof getPartnerStatement>>;
 function fmt(n: number) {
   return n.toLocaleString('fa-IR');
 }
+
+const paymentLabel = (o: any) => (o.paymentStatus === 'PAID' ? 'پرداخت شده' : o.paid > 0 ? 'جزئی' : 'پرداخت نشده');
+
+const stockColumns: ExportColumn<any>[] = [
+  { header: 'محصول', value: (s) => s.productName },
+  { header: 'SKU', value: (s) => s.sku },
+  { header: 'تعداد', value: (s) => s.quantity, kind: 'number' },
+];
+
+const orderColumns: ExportColumn<any>[] = [
+  { header: 'شماره', value: (o) => o.number, kind: 'number' },
+  { header: 'کانال', value: (o) => o.channel },
+  { header: 'تاریخ', value: (o) => o.createdAt, kind: 'date' },
+  { header: 'اقلام', value: (o) => o.itemCount, kind: 'number' },
+  { header: 'ناخالص (تومان)', value: (o) => o.gross, kind: 'money' },
+  { header: 'سهم ما (تومان)', value: (o) => o.net, kind: 'money' },
+  { header: 'پرداخت (تومان)', value: (o) => o.paid, kind: 'money' },
+  { header: 'وضعیت', value: paymentLabel },
+];
 
 export function PartnerStatementView({ partners }: { partners: Partner[] }) {
   const [selected, setSelected] = useState('');
@@ -196,8 +217,14 @@ export function PartnerStatementView({ partners }: { partners: Partner[] }) {
           </Card>
 
           <Card>
-            <CardHeader>
+            <CardHeader className="flex-row items-center justify-between gap-2 space-y-0">
               <CardTitle>موجودی فعلی نزد همکار</CardTitle>
+              <ExportMenu
+                title="موجودی نزد همکار امانی"
+                subtitle={`همکار: ${statement.partner.name}`}
+                columns={stockColumns}
+                rows={statement.currentStock}
+              />
             </CardHeader>
             <CardContent>
               {statement.currentStock.length === 0 ? (
@@ -228,8 +255,14 @@ export function PartnerStatementView({ partners }: { partners: Partner[] }) {
           </Card>
 
           <Card>
-            <CardHeader>
+            <CardHeader className="flex-row items-center justify-between gap-2 space-y-0">
               <CardTitle>فاکتورهای فروش</CardTitle>
+              <ExportMenu
+                title="فاکتورهای فروش همکار امانی"
+                subtitle={`همکار: ${statement.partner.name}`}
+                columns={orderColumns}
+                rows={statement.orders}
+              />
             </CardHeader>
             <CardContent>
               {statement.orders.length === 0 ? (
@@ -261,6 +294,7 @@ export function PartnerStatementView({ partners }: { partners: Partner[] }) {
                         <TableCell className="font-medium text-green-700">{fmt(o.net)}</TableCell>
                         <TableCell className="text-xs">{fmt(o.paid)}</TableCell>
                         <TableCell>
+                          {/* Same words as the export's paymentLabel. */}
                           {o.paymentStatus === 'PAID' ? (
                             <Badge className="bg-green-600">پرداخت شده</Badge>
                           ) : o.paid > 0 ? (

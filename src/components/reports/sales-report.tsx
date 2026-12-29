@@ -6,6 +6,8 @@ import { KpiCard } from '@/components/dashboard/kpi-card';
 import { SectionCard } from '@/components/dashboard/section-card';
 import { DAY, jalaliFull, jalaliShort } from './report-window';
 import { axisMoney } from './sales-overview';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 
 interface SalesData {
   /** Revenue and orders per day, or per week for a range longer than 5 weeks. */
@@ -29,12 +31,28 @@ interface SalesData {
 
 interface SalesReportProps {
   data: SalesData;
+  /** The report's date range, for the exports' subtitle. */
+  rangeLabel?: string;
 }
 
 const fa = (n: number) => new Intl.NumberFormat('fa-IR', { maximumFractionDigits: 0 }).format(n);
 const INDIGO = '#353DB2';
 
-export function SalesReport({ data }: SalesReportProps) {
+const productColumns: ExportColumn<SalesData['salesByProduct'][number]>[] = [
+  { header: '#', value: (_, index) => index + 1, kind: 'number' },
+  { header: 'محصول', value: (p) => p.name },
+  { header: 'تعداد', value: (p) => p.quantity, kind: 'number' },
+  { header: 'فروش (تومان)', value: (p) => p.revenue, kind: 'money' },
+];
+const customerColumns: ExportColumn<SalesData['salesByCustomer'][number]>[] = [
+  { header: '#', value: (_, index) => index + 1, kind: 'number' },
+  { header: 'مشتری', value: (c) => c.name },
+  { header: 'سفارش', value: (c) => c.orderCount, kind: 'number' },
+  { header: 'فروش (تومان)', value: (c) => c.revenue, kind: 'money' },
+  { header: 'میانگین (تومان)', value: (c) => (c.orderCount ? c.revenue / c.orderCount : 0), kind: 'money' },
+];
+
+export function SalesReport({ data, rangeLabel }: SalesReportProps) {
   const { trend, salesByProduct, salesByCustomer } = data;
 
   const topProducts = salesByProduct.slice(0, 10);
@@ -111,7 +129,11 @@ export function SalesReport({ data }: SalesReportProps) {
       </SectionCard>
 
       <div className="grid gap-4 xl:grid-cols-2">
-        <SectionCard title="محصولات پرفروش" count="۱۰ محصول برتر">
+        <SectionCard
+          title="محصولات پرفروش"
+          count="۱۰ محصول برتر"
+          aside={<ExportMenu title="محصولات پرفروش" subtitle={rangeLabel} columns={productColumns} rows={topProducts} />}
+        >
           {topProducts.length === 0 ? (
             <p className="text-[13px] text-muted-foreground">در این بازه محصولی فروخته نشده است.</p>
           ) : (
@@ -153,7 +175,11 @@ export function SalesReport({ data }: SalesReportProps) {
           )}
         </SectionCard>
 
-        <SectionCard title="مشتریان برتر" count="۱۰ مشتری برتر">
+        <SectionCard
+          title="مشتریان برتر"
+          count="۱۰ مشتری برتر"
+          aside={<ExportMenu title="مشتریان برتر" subtitle={rangeLabel} columns={customerColumns} rows={topCustomers} />}
+        >
           {topCustomers.length === 0 ? (
             <p className="text-[13px] text-muted-foreground">در این بازه سفارشی ثبت نشده است.</p>
           ) : (

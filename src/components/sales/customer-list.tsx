@@ -28,6 +28,7 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { CustomerForm } from './customer-form';
+import { ExportMenu } from '@/components/ui/export-menu';
 
 interface Customer {
   id: string;
@@ -43,6 +44,19 @@ interface CustomerListProps {
 
 export function CustomerList({ customers }: CustomerListProps) {
   return (
+    <div className="space-y-2">
+    <div className="flex justify-end">
+      <ExportMenu
+        title="مشتریان"
+        rows={customers}
+        columns={[
+          { header: 'نام مشتری', value: (c) => c.name },
+          { header: 'شماره تماس', value: (c) => c.phone },
+          { header: 'ایمیل', value: (c) => c.email },
+          { header: 'آدرس', value: (c) => c.address },
+        ]}
+      />
+    </div>
     <div className="rounded-md border">
       <Table>
         <TableHeader>
@@ -72,6 +86,7 @@ export function CustomerList({ customers }: CustomerListProps) {
           ))}
         </TableBody>
       </Table>
+    </div>
     </div>
   );
 }

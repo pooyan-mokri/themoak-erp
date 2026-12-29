@@ -10,10 +10,13 @@ import { Input } from '@/components/ui/input';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { PageHeader } from '@/components/layout/page-header';
 import { KpiCard } from '@/components/dashboard/kpi-card';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 import { cn } from '@/lib/utils';
 import { formatJalaliDate } from '@/lib/date-utils';
 import { cancelSalaryAdvance } from '@/actions/salary-advance';
 import { SalaryAdvanceForm } from './salary-advance-form';
+import { TransactionReceipt } from './transaction-receipt';
 import { currentPeriod, periodLabel } from './payroll-periods';
 import { fa } from './finance-bits';
 
@@ -25,6 +28,8 @@ export interface SalaryAdvance {
   status: string;
   description?: string;
   date: Date | string;
+  transactionId: string | null;
+  receiptUrl: string | null;
   employee: { id: string; name: string; salary: number };
   account: { id: string; name: string; currency: string };
   payroll: { id: string; periodMonth: number; periodYear: number } | null;
@@ -36,8 +41,10 @@ interface SalaryAdvanceListProps {
   accounts: Array<{ id: string; name: string; currency: string; cardNumber?: string | null }>;
   /** May pay advances (payroll.manage). */
   canManage?: boolean;
-  /** May cancel an advance not yet taken off a payslip (admin). */
+  /** May cancel an advance not yet taken off a payslip, and replace its document (admin). */
   isAdmin?: boolean;
+  /** May attach a document to an advance that has none (finance.manage, as src/actions/receipts.ts checks). */
+  canAttach?: boolean;
 }
 
 const VIEWS = [
@@ -52,7 +59,14 @@ function statusOf(a: SalaryAdvance): { label: string; tone: string } {
 }
 
 /** مساعده: salary advances paid to employees, and which payslip took each off. */
-export function SalaryAdvanceList({ advances, employees, accounts, canManage = false, isAdmin = false }: SalaryAdvanceListProps) {
+export function SalaryAdvanceList({
+  advances,
+  employees,
+  accounts,
+  canManage = false,
+  isAdmin = false,
+  canAttach = false,
+}: SalaryAdvanceListProps) {
   const router = useRouter();
   const [adding, setAdding] = useState(false);
   const [view, setView] = useState<(typeof VIEWS)[number]['id']>('all');
@@ -80,6 +94,19 @@ export function SalaryAdvanceList({ advances, employees, accounts, canManage = f
   const rows = advances.filter(
     (a) => current.match(a) && (!q || a.employee.name.includes(q) || (a.description ?? '').includes(q)),
   );
+
+  const exportColumns: ExportColumn<SalaryAdvance>[] = [
+    { header: 'کارمند', value: (a) => a.employee.name },
+    { header: 'توضیحات', value: (a) => a.description },
+    { header: 'تاریخ پرداخت', value: (a) => a.date, kind: 'date' },
+    { header: 'مبلغ (تومان)', value: (a) => a.amount, kind: 'money' },
+    {
+      header: 'کسر از حقوق',
+      value: (a) => periodLabel(a.payroll?.periodYear ?? a.periodYear, a.payroll?.periodMonth ?? a.periodMonth),
+    },
+    { header: 'حساب', value: (a) => a.account.name },
+    { header: 'وضعیت', value: (a) => statusOf(a).label },
+  ];
 
   const cancel = (a: SalaryAdvance) => {
     if (!window.confirm(`مساعده ${fa(a.amount)} تومانی ${a.employee.name} لغو شود؟ مبلغ به حساب «${a.account.name}» برمی‌گردد.`)) return;
@@ -152,6 +179,12 @@ export function SalaryAdvanceList({ advances, employees, accounts, canManage = f
           </button>
         ))}
         <div className="flex-1" />
+        <ExportMenu
+          title="مساعده"
+          subtitle={[view === 'all' ? '' : current.label, q ? `جستجو: ${q}` : ''].filter(Boolean).join(' — ') || undefined}
+          columns={exportColumns}
+          rows={rows}
+        />
         <div className="relative w-full sm:w-64">
           <Search className="pointer-events-none absolute start-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="نام کارمند یا توضیحات" className="ps-8" />
@@ -169,13 +202,14 @@ export function SalaryAdvanceList({ advances, employees, accounts, canManage = f
                 <th className="h-9 bg-secondary px-3 text-start text-xs font-normal text-muted-foreground">کسر از حقوق</th>
                 <th className="h-9 bg-secondary px-3 text-start text-xs font-normal text-muted-foreground">حساب</th>
                 <th className="h-9 bg-secondary px-3 text-start text-xs font-normal text-muted-foreground">وضعیت</th>
+                <th className="h-9 bg-secondary px-3 text-start text-xs font-normal text-muted-foreground">سند</th>
                 {isAdmin && <th className="h-9 bg-secondary px-3" />}
               </tr>
             </thead>
             <tbody>
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="h-24 px-4 text-center text-[13px] text-muted-foreground">
+                  <td colSpan={8} className="h-24 px-4 text-center text-[13px] text-muted-foreground">
                     {advances.length === 0
                       ? `هنوز مساعده‌ای ثبت نشده است.${canManage ? ' با «مساعده جدید» مبلغ، کارمند و ماه کسر را ثبت کنید.' : ''}`
                       : 'مساعده‌ای در این نما نیست.'}
@@ -197,6 +231,18 @@ export function SalaryAdvanceList({ advances, employees, accounts, canManage = f
                     <td className="max-w-[160px] truncate px-3 text-muted-foreground">{a.account.name}</td>
                     <td className="px-3">
                       <span className={cn('whitespace-nowrap rounded-full px-2 py-0.5 text-[11.5px]', status.tone)}>{status.label}</span>
+                    </td>
+                    <td className="px-2">
+                      {a.transactionId ? (
+                        <TransactionReceipt
+                          transactionId={a.transactionId}
+                          receiptUrl={a.receiptUrl}
+                          canAttach={canAttach}
+                          canReplace={isAdmin}
+                        />
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
                     </td>
                     {isAdmin && (
                       <td className="px-3 text-end">

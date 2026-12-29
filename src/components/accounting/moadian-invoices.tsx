@@ -9,6 +9,8 @@ import { PageHeader } from '@/components/layout/page-header';
 import { SectionCard } from '@/components/dashboard/section-card';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 import { formatJalaliDate } from '@/lib/date-utils';
 import { moadianStatusLabel } from '@/lib/moadian/settings';
 import { cancelMoadianInvoice, refreshMoadianStatus, sendMoadianInvoices } from '@/actions/moadian';
@@ -86,6 +88,24 @@ export function MoadianPage({ overview, canSend }: { overview: MoadianOverview; 
   const accepted = orders.filter((o) => o.original?.status === 'SUCCESS' && o.cancellation?.status !== 'SUCCESS').length;
   const attention = orders.filter((o) => o.outdated || o.problem || ['FAILED', 'SEND_ERROR', 'NOT_FOUND'].includes(o.original?.status ?? '')).length;
 
+  const amountOf = (o: MoadianOrderRow) => o.current ?? (o.original ? { total: o.original.total, vat: o.original.vat } : null);
+  const statusText = (invoice: MoadianInvoiceRow) => `${invoice.kind === 'CANCEL' ? 'ابطال: ' : ''}${moadianStatusLabel(invoice.status)}`;
+  const exportColumns: ExportColumn<MoadianOrderRow>[] = [
+    { header: 'سفارش', value: (o) => o.orderNumber, kind: 'number' },
+    { header: 'مشتری', value: (o) => o.customerName },
+    { header: 'تاریخ', value: (o) => o.date, kind: 'date' },
+    { header: 'مبلغ صورتحساب (ریال)', value: (o) => amountOf(o)?.total, kind: 'money' },
+    { header: 'مالیات (ریال)', value: (o) => amountOf(o)?.vat, kind: 'money' },
+    {
+      header: 'وضعیت',
+      value: (o) =>
+        [o.original ? statusText(o.original) : 'ارسال نشده', o.cancellation ? statusText(o.cancellation) : '', o.orderStatus === 'CANCELLED' ? 'سفارش لغو شده' : '']
+          .filter(Boolean)
+          .join(' — '),
+    },
+    { header: 'شماره مالیاتی', value: (o) => o.original?.taxId },
+  ];
+
   return (
     <div className="space-y-4">
       <PageHeader
@@ -145,7 +165,11 @@ export function MoadianPage({ overview, canSend }: { overview: MoadianOverview; 
         </p>
       )}
 
-      <SectionCard title="فروش‌های اسنپ‌پی" count={rial(orders.length)}>
+      <SectionCard
+        title="فروش‌های اسنپ‌پی"
+        count={rial(orders.length)}
+        aside={<ExportMenu title="صورتحساب‌های مودیان" subtitle="مبالغ به ریال" columns={exportColumns} rows={orders} />}
+      >
         {orders.length === 0 ? (
           <p className="py-6 text-center text-[13px] text-muted-foreground">هنوز فروشی با اسنپ‌پی ثبت نشده است.</p>
         ) : (

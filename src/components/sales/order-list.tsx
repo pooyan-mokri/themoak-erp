@@ -3,9 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import * as XLSX from 'xlsx';
 import { toast } from 'sonner';
-import { ArrowDown, ArrowUp, Check, Download, Plus, Search, SlidersHorizontal, Tag, Wallet, X, XCircle } from 'lucide-react';
+import { ArrowDown, ArrowUp, Check, Plus, Search, SlidersHorizontal, Tag, Wallet, X, XCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -13,6 +12,8 @@ import { JalaliDatePicker } from '@/components/ui/jalali-date-picker';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { PageHeader } from '@/components/layout/page-header';
 import { KpiCard } from '@/components/dashboard/kpi-card';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportCell, ExportColumn } from '@/lib/list-export';
 import { formatJalaliDate, formatJalaliDateTime } from '@/lib/date-utils';
 import { cn } from '@/lib/utils';
 import { filterOrders, orderExportRow, orderFinalAmount, orderMatchesSearch, orderRemaining, orderTagCounts } from '@/lib/order-list';
@@ -127,6 +128,21 @@ const VIEWS = [
 
 type SortKey = 'number' | 'createdAt' | 'customer' | 'final' | 'remaining';
 const PAGE_SIZE = 25;
+
+// The export's row: the same figures as the list (src/lib/order-list.ts), and the tags.
+type OrderExportRow = Record<string, ExportCell>;
+const orderExportCells = (order: OrderWithDetails): OrderExportRow => ({
+  ...orderExportRow(order),
+  'تگ‌ها': (order.tags ?? []).join('، '),
+});
+// Its columns are orderExportRow's own keys, so the two cannot drift apart.
+const ORDER_EXPORT_COLUMNS: ExportColumn<OrderExportRow>[] = Object.keys(
+  orderExportCells({ number: 0, createdAt: new Date(), status: '', paymentStatus: '', totalAmount: 0, items: [] } as unknown as OrderWithDetails),
+).map((key) => ({
+  header: key,
+  value: (row) => row[key],
+  kind: key.includes('(تومان)') ? 'money' : key === 'شماره سفارش' || key === 'تعداد اقلام' ? 'number' : 'text',
+}));
 
 export function OrderList({ orders, canManage = false }: OrderListProps) {
   const router = useRouter();
@@ -281,19 +297,9 @@ export function OrderList({ orders, canManage = false }: OrderListProps) {
     }
   };
 
-  // Excel of what is selected, or else of what the filters show.
-  const handleExport = () => {
-    const rows = selected.size > 0 ? filtered.filter((o) => selected.has(o.id)) : filtered;
-    const sheet = XLSX.utils.json_to_sheet(
-      // The same figures as the list (src/lib/order-list.ts), and the tags.
-      rows.map((order) => ({ ...orderExportRow(order), 'تگ‌ها': (order.tags ?? []).join('، ') })),
-    );
-    sheet['!cols'] = [12, 20, 15, 15, 15, 15, 15, 12, 15, 20, 15, 20].map((wch) => ({ wch }));
-    const book = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(book, sheet, 'سفارشات');
-    XLSX.writeFile(book, `سفارشات-${new Date().toLocaleDateString('fa-IR', { timeZone: 'Asia/Tehran' }).replace(/\//g, '-')}.xlsx`);
-    toast.success(`${fa(rows.length)} سفارش در فایل اکسل`);
-  };
+  // Excel or PDF of what is selected, or else of what the filters show.
+  const exportRows = () =>
+    (selected.size > 0 ? filtered.filter((o) => selected.has(o.id)) : filtered).map(orderExportCells);
 
   const SortHead = ({ k, children, end }: { k: SortKey; children: React.ReactNode; end?: boolean }) => (
     <th className={cn('h-9 bg-secondary px-3 text-xs font-normal text-muted-foreground', end ? 'text-end' : 'text-start')}>
@@ -323,10 +329,16 @@ export function OrderList({ orders, canManage = false }: OrderListProps) {
         }
         actions={
           <>
-            <Button variant="outline" onClick={handleExport}>
-              <Download className="h-4 w-4" />
-              خروجی اکسل
-            </Button>
+            <ExportMenu
+              title="سفارشات"
+              subtitle={
+                selected.size > 0
+                  ? `${fa(selected.size)} سفارش انتخاب‌شده`
+                  : [view === 'all' ? '' : currentView.label, query.trim() ? `جستجو: ${query.trim()}` : ''].filter(Boolean).join(' — ') || undefined
+              }
+              columns={ORDER_EXPORT_COLUMNS}
+              rows={exportRows}
+            />
             {canManage && (
               <Button asChild>
                 <Link href="/dashboard/sales/pos">
@@ -455,10 +467,13 @@ export function OrderList({ orders, canManage = false }: OrderListProps) {
             {fa(orders.filter((o) => selected.has(o.id) && o.status !== 'CANCELLED').reduce((sum, o) => sum + finalOf(o), 0))} تومان
           </span>
           <div className="flex-1" />
-          <Button variant="outline" size="sm" onClick={handleExport}>
-            <Download className="h-4 w-4" />
-            اکسل انتخاب‌شده‌ها
-          </Button>
+          <ExportMenu
+            title="سفارشات"
+            subtitle={`${fa(selected.size)} سفارش انتخاب‌شده`}
+            label="خروجی انتخاب‌شده‌ها"
+            columns={ORDER_EXPORT_COLUMNS}
+            rows={exportRows}
+          />
           <Button variant="ghost" size="sm" onClick={() => setSelected(new Set())} title="Esc">
             <X className="h-4 w-4" />
             لغو انتخاب

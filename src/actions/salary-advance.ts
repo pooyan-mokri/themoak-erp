@@ -13,6 +13,8 @@ import { toLatinDigits } from '@/lib/digits';
 import { DUPLICATE_REQUEST_MESSAGE, isDuplicateRequest, readRequestId } from '@/lib/request-id';
 import { readEntryDate } from '@/lib/entry-date';
 import { bankCheckLock } from '@/lib/bank-check-lock';
+import { INVALID_RECEIPT_MESSAGE, isReceiptRef, readReceiptRef } from '@/lib/receipt-ref';
+import { deleteReceiptFile } from '@/lib/receipt-storage';
 import { auth } from '@/auth';
 
 /**
@@ -28,7 +30,9 @@ import { auth } from '@/auth';
  *  - otherwise it waits (OPEN) and createPayroll takes it off the first payslip
  *    of its period or later (src/actions/payroll.ts).
  * An advance not yet taken off a payslip can be cancelled (admin): its money
- * comes back to the account.
+ * comes back to the account. Its document (a signed request, a transfer
+ * receipt) is the receipt on its money row (src/lib/receipt-ref.ts): given with
+ * the form, or attached later from the list (src/actions/receipts.ts).
  */
 
 /** A submission already booked under this id (src/lib/request-id.ts). */
@@ -80,10 +84,16 @@ export async function createSalaryAdvance(prevState: ActionState, formData: Form
 
   const when = readEntryDate(date, 'پرداخت');
   if (!when.ok) return { message: when.error, success: false };
+  // An uploaded document or none (src/lib/receipt-ref.ts).
+  const receiptUrl = readReceiptRef(formData.get('receiptUrl'));
+  if (receiptUrl === null) return { message: INVALID_RECEIPT_MESSAGE, success: false };
 
   try {
     // The same submission again (a retry, a double click): it was booked once.
     if (await alreadyBooked(prisma, requestId)) return { message: DUPLICATE_REQUEST_MESSAGE, success: true };
+    if (receiptUrl && (await prisma.transaction.findFirst({ where: { receiptUrl }, select: { id: true } }))) {
+      return { message: 'این فایل به تراکنش دیگری وصل است؛ فایل را دوباره آپلود کنید.', success: false };
+    }
 
     const employee = await prisma.employee.findUnique({ where: { id: employeeId } });
     if (!employee) return { message: 'کارمند یافت نشد.', success: false };
@@ -149,6 +159,7 @@ export async function createSalaryAdvance(prevState: ActionState, formData: Form
           description: description ? `مساعده - ${employee.name} - ${period}: ${description}` : `مساعده - ${employee.name} - ${period}`,
           date: when.date,
           clientRequestId: requestId ?? undefined,
+          receiptUrl: receiptUrl || undefined,
         },
       });
 
@@ -218,8 +229,22 @@ export async function cancelSalaryAdvance(id: string): Promise<ActionResult> {
       }
       await tx.salaryAdvance.delete({ where: { id } });
       if (advance.transaction) await tx.transaction.delete({ where: { id: advance.transaction.id } });
-      return { who: advance.employee.name, amount: Number(advance.amount), period: `${advance.periodYear}/${advance.periodMonth}` };
+      return {
+        who: advance.employee.name,
+        amount: Number(advance.amount),
+        period: `${advance.periodYear}/${advance.periodMonth}`,
+        receipt: advance.transaction?.receiptUrl as string | null | undefined,
+      };
     });
+
+    // Its document goes with it, unless another row points at the same file.
+    if (isReceiptRef(cancelled.receipt) && !(await prisma.transaction.findFirst({ where: { receiptUrl: cancelled.receipt }, select: { id: true } }))) {
+      try {
+        await deleteReceiptFile(cancelled.receipt);
+      } catch (error) {
+        console.error('[SalaryAdvance] delete receipt file:', error);
+      }
+    }
 
     const session = await auth();
     await logActivity(
@@ -245,6 +270,9 @@ export type SalaryAdvanceRow = {
   status: string;
   description?: string;
   date: Date;
+  /** Its money row, and the document attached to it. */
+  transactionId: string | null;
+  receiptUrl: string | null;
   employee: { id: string; name: string; salary: number };
   account: { id: string; name: string; currency: string };
   payroll: { id: string; periodMonth: number; periodYear: number } | null;
@@ -258,6 +286,7 @@ export async function getSalaryAdvances(): Promise<SalaryAdvanceRow[]> {
         employee: { select: { id: true, name: true, salary: true } },
         account: { select: { id: true, name: true, currency: true } },
         payroll: { select: { id: true, periodMonth: true, periodYear: true } },
+        transaction: { select: { id: true, receiptUrl: true } },
       },
       orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
     });
@@ -269,6 +298,8 @@ export async function getSalaryAdvances(): Promise<SalaryAdvanceRow[]> {
       status: a.status,
       description: a.description ?? undefined,
       date: a.date,
+      transactionId: a.transaction?.id ?? null,
+      receiptUrl: a.transaction?.receiptUrl ?? null,
       employee: { id: a.employee.id, name: a.employee.name, salary: Number(a.employee.salary) },
       account: { id: a.account.id, name: a.account.name, currency: a.account.currency },
       payroll: a.payroll ? { id: a.payroll.id, periodMonth: a.payroll.periodMonth, periodYear: a.payroll.periodYear } : null,

@@ -2,6 +2,8 @@
 
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { ExportMenu } from '@/components/ui/export-menu';
+import type { ExportColumn } from '@/lib/list-export';
 
 interface InventoryValuationProps {
   data: {
@@ -14,11 +16,23 @@ interface InventoryValuationProps {
   };
 }
 
+const columns: ExportColumn<InventoryValuationProps['data']['byWarehouse'][number]>[] = [
+  { header: 'نام انبار', value: (w) => w.name },
+  { header: 'تعداد کالا', value: (w) => w.itemCount, kind: 'number' },
+  { header: 'ارزش (تومان)', value: (w) => w.value, kind: 'money' },
+];
+
 export function InventoryValuation({ data }: InventoryValuationProps) {
   return (
     <Card className="col-span-1">
-      <CardHeader>
+      <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
         <CardTitle>ارزش موجودی انبار</CardTitle>
+        <ExportMenu
+          title="ارزش موجودی انبار"
+          subtitle={`ارزش کل موجودی: ${data.totalValue.toLocaleString('fa-IR')} تومان`}
+          columns={columns}
+          rows={data.byWarehouse}
+        />
       </CardHeader>
       <CardContent>
         <div className="mb-4">
