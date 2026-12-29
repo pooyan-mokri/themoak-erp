@@ -10,6 +10,8 @@ export const ACTIVITY_LABELS: Record<string, string> = {
   SNAPPPAY_SETTLEMENT: 'تسویه اسنپ‌پی',
   UNDO_SNAPPPAY_SETTLEMENT: 'برگرداندن تسویه اسنپ‌پی',
   CORRECT_SNAPPPAY_AMOUNT: 'اصلاح مبلغ اسنپ‌پی',
+  APPLY_SNAPPPAY_RATES: 'محاسبه دوباره کمیسیون اسنپ‌پی',
+  UPDATE_SNAPPPAY_TRACKING_CODE: 'ویرایش کد پیگیری اسنپ‌پی',
   UPDATE_MOADIAN_SETTINGS: 'تنظیمات سامانه مودیان',
   UPDATE_MOADIAN_CREDENTIALS: 'گواهی سامانه مودیان',
   MOADIAN_SEND: 'ارسال به سامانه مودیان',

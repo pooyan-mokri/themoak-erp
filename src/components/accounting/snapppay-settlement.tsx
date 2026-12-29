@@ -19,7 +19,7 @@ import { useRequestId } from '@/components/ui/request-id';
 import { ExportMenu } from '@/components/ui/export-menu';
 import type { ExportColumn } from '@/lib/list-export';
 import { formatJalaliDate } from '@/lib/date-utils';
-import { recordSnappPaySettlement, undoSnappPaySettlement } from '@/actions/snapppay';
+import { applySnappPayRates, recordSnappPaySettlement, undoSnappPaySettlement } from '@/actions/snapppay';
 import type {
   SnappPayOverview as Overview,
   SnappPayPendingSale,
@@ -28,6 +28,7 @@ import type {
 } from '@/actions/snapppay';
 
 const fa = (n: number) => Math.round(n).toLocaleString('fa-IR');
+const percentFa = (n: number) => n.toLocaleString('fa-IR', { maximumFractionDigits: 2 });
 const dayKey = (date: Date | string) => new Date(date).toISOString().slice(0, 10);
 
 const pendingColumns: ExportColumn<SnappPayPendingSale>[] = [
@@ -110,6 +111,7 @@ export function SnappPaySettlementPage({
   const [receiptUrl, setReceiptUrl] = useState('');
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [applying, setApplying] = useState(false);
   const [requestId, renewRequestId] = useRequestId();
 
   const receivedValue = received === '' ? expected : Number(received);
@@ -172,11 +174,27 @@ export function SnappPaySettlementPage({
 
   const nextDue = groups[0];
 
+  // Sales booked at other commission rates than the settings' now.
+  const stale = pending.filter((sale) => sale.netAtSettings !== null);
+  const staleNet = stale.reduce((sum, sale) => sum + sale.net, 0);
+  const staleNetAfter = stale.reduce((sum, sale) => sum + (sale.netAtSettings ?? 0), 0);
+  const applyRates = async () => {
+    setApplying(true);
+    const result = await applySnappPayRates();
+    setApplying(false);
+    if (result.success) {
+      toast.success(result.message);
+      router.refresh();
+    } else {
+      toast.error(result.message);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <PageHeader
         title="تسویه اسنپ‌پی"
-        description={`فروش‌های اقساطی اسنپ‌پی؛ واریز ماهانه روز ${fa(settings.settlementDay)} ماه بعد، کمیسیون ${fa(settings.commissionRate)}٪`}
+        description={`فروش‌های اقساطی اسنپ‌پی؛ واریز ماهانه روز ${fa(settings.settlementDay)} ماه بعد، کمیسیون ${percentFa(settings.commissionRate)}٪ + مالیات آن`}
         actions={
           <Button asChild variant="outline">
             <Link href="/dashboard/settings/snapppay">تنظیمات اسنپ‌پی</Link>
@@ -188,6 +206,20 @@ export function SnappPaySettlementPage({
         <p className="rounded-md bg-warning-soft px-3 py-2.5 text-[12.5px] text-warning">
           پرداخت با اسنپ‌پی در تنظیمات غیرفعال است و در صندوق فروش دیده نمی‌شود.
         </p>
+      )}
+
+      {stale.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-warning-soft px-3 py-2.5 text-[12.5px] text-warning">
+          <p>
+            {fa(stale.length)} فروش تسویه‌نشده با نرخ دیگری از کمیسیون ثبت شده است. با نرخ تنظیمات ({percentFa(settings.commissionRate)}٪ + مالیات{' '}
+            {percentFa(settings.commissionVatRate)}٪ آن) خالص این فروش‌ها از {fa(staleNet)} به {fa(staleNetAfter)} تومان تغییر می‌کند.
+          </p>
+          {canRecord && (
+            <Button type="button" size="sm" variant="outline" onClick={applyRates} disabled={applying}>
+              {applying ? 'در حال محاسبه...' : 'محاسبهٔ دوباره با نرخ تنظیمات'}
+            </Button>
+          )}
+        </div>
       )}
 
       <div className="grid gap-3 sm:grid-cols-3">

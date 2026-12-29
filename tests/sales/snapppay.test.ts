@@ -9,7 +9,9 @@ import { createInvoiceFromOrder } from '@/actions/invoice';
 import { getProfitAndLoss } from '@/actions/reporting';
 import { getBalanceSheet } from '@/actions/reports';
 import {
+  applySnappPayRates,
   correctSnappPayCharged,
+  updateSnappPayTrackingCode,
   getSnappPayOverview,
   getSnappPayVatReport,
   recordSnappPaySettlement,
@@ -28,7 +30,7 @@ const COST = 4_000_000;
 // 10,000,000 + 10% VAT = 11,000,000 charged; 11% commission 1,210,000; its 10% VAT 121,000.
 const NET = 9_669_000;
 /** The default: the store bears Snapp Pay's deductions; the customer paying them is an option, tested below. */
-const STORE_BEARS = SNAPPPAY_DEFAULTS;
+const STORE_BEARS = { ...SNAPPPAY_DEFAULTS, commissionRate: 11 };
 
 beforeEach(async () => {
   beforeQuery.fn = null;
@@ -72,7 +74,7 @@ test('by default the store bears the deductions: the customer pays the price and
   // Settings saved before the option existed, or without it, are the store bearing them.
   assert.equal(readSnappPaySettings({ enabled: true }).customerPaysFee, false);
   assert.equal(readSnappPaySettings({ customerPaysFee: true }).customerPaysFee, true);
-  const a = snappPayAmounts(28_000_000, SNAPPPAY_DEFAULTS);
+  const a = snappPayAmounts(28_000_000, STORE_BEARS);
   assert.equal(a.fee, 0);
   assert.equal(a.vat, 2_800_000);
   assert.equal(a.charged, 30_800_000);
@@ -325,7 +327,7 @@ test('settings: only an admin saves them, and enabling needs a Saman (bank) acco
 
 // ------------------------------------------------------------ the option: the customer pays Snapp Pay's deductions
 
-const CUSTOMER_PAYS = { ...SNAPPPAY_DEFAULTS, customerPaysFee: true };
+const CUSTOMER_PAYS = { ...STORE_BEARS, customerPaysFee: true };
 // 10,000,000 → 11,535,356 before VAT (fee 1,535,356), VAT 1,153,536, 12,688,892 charged;
 // commission 1,395,778 and its VAT 139,578 → Snapp Pay deposits 11,153,536 = the price + the VAT we owe.
 const FEE = 1_535_356;
@@ -558,5 +560,110 @@ test('no correction once Snapp Pay has paid it out, after a return, or without t
   assert.equal((await correctSnappPayCharged(other.id, 10_000_000)).success, false);
   setTestRole('ADMIN');
   assert.equal(Number((await prisma.snappPaySale.findUniqueOrThrow({ where: { orderId: other.id } })).baseAmount), 9_000_000);
+  await assertInvariants();
+});
+
+// ------------------------------------------------------------ the tracking code
+
+test('a wrong tracking code is replaced on the sale and in its ledger rows, and no money moves', async () => {
+  const s = await shop();
+  await sell(s, 1, PRICE, { snappPayTrackingCode: '55458197' });
+  await sell(s, 1, PRICE, { snappPayTrackingCode: '55458197' });
+  const [first, second] = await prisma.order.findMany({ orderBy: { number: 'asc' } });
+  const codes = async (orderId: string): Promise<string[]> =>
+    (await prisma.transaction.findMany({ where: { orderId, account: { type: 'SNAPPPAY' } } })).map((row: any) => row.description ?? '');
+  const balance = Number((await snappAccount()).balance);
+
+  const result = await updateSnappPayTrackingCode(second.id, ' ۹۲۴۷۸۳۱۶ ');
+  assert.equal(result.success, true, result.message);
+  assert.equal((await prisma.snappPaySale.findUniqueOrThrow({ where: { orderId: second.id } })).trackingCode, '92478316');
+  const rows = await codes(second.id);
+  assert.equal(rows.length, 4);
+  assert.ok(rows.every((text) => text.includes('کد پیگیری 92478316') && !text.includes('55458197')));
+  assert.ok((await codes(first.id)).every((text) => text.includes('55458197')));
+  assert.equal(Number((await snappAccount()).balance), balance);
+
+  // Another order's code, the same code, and a role without the permission are refused.
+  assert.match((await updateSnappPayTrackingCode(second.id, '55458197')).message, new RegExp(`#${first.number}`));
+  assert.equal((await updateSnappPayTrackingCode(second.id, '92478316')).success, false);
+  setTestRole('SALES');
+  assert.equal((await updateSnappPayTrackingCode(second.id, '1')).success, false);
+  setTestRole('ADMIN');
+
+  // Cleared, then given again.
+  assert.equal((await updateSnappPayTrackingCode(second.id, '')).success, true);
+  assert.ok((await codes(second.id)).every((text) => !text.includes('کد پیگیری')));
+  assert.equal((await updateSnappPayTrackingCode(second.id, '92478316')).success, true);
+  assert.ok((await codes(second.id)).every((text) => text.includes(`سفارش #${second.number} - کد پیگیری 92478316`)));
+  await assertInvariants();
+});
+
+test('the tracking code can still be corrected once Snapp Pay has paid the sale out', async () => {
+  const s = await shop();
+  await sell(s, 1, PRICE);
+  const [sale] = (await getSnappPayOverview()).pending;
+  const deposit = await recordSnappPaySettlement({ saleIds: [sale.saleId], accountId: s.saman.id, receivedAmount: sale.net, expectedAmount: sale.net });
+  assert.equal(deposit.success, true, deposit.message);
+  assert.equal((await updateSnappPayTrackingCode(sale.orderId, '92478316')).success, true);
+  assert.equal((await getSnappPayOverview()).balance, 0);
+  await assertInvariants();
+});
+
+// ------------------------------------------------------------ the commission rate
+
+test("the default rates give Snapp Pay's deposit of 1405/09: 11% of the month's sales, VAT included", () => {
+  const month = [21_000_000, 12_700_000, 12_700_000, 17_700_000, 35_000_000, 22_000_000, 25_850_000];
+  const amounts = month.map((charged) => snappPayAmountsForCharged(charged, SNAPPPAY_DEFAULTS)!);
+  assert.equal(amounts.reduce((sum, a) => sum + a.net, 0), 130_785_500);
+  assert.equal(amounts.reduce((sum, a) => sum + a.commission, 0), 14_695_000);
+  assert.equal(amounts.reduce((sum, a) => sum + a.commissionVat, 0), 1_469_500);
+});
+
+test("unsettled sales take the settings' new commission; settled ones, prices and VAT stay", async () => {
+  const s = await shop(); // booked at 11% + its VAT
+  const setRates = async (commissionRate: number, commissionVatRate = 10) => {
+    const saved = await saveSnappPaySettings({ ...SNAPPPAY_DEFAULTS, commissionRate, commissionVatRate, enabled: true, settlementAccountId: s.saman.id });
+    assert.equal(saved.success, true, saved.message);
+  };
+  await sell(s, 1, PRICE);
+  const [paidOut] = (await getSnappPayOverview()).pending;
+  assert.equal(paidOut.netAtSettings, null);
+  assert.equal((await applySnappPayRates()).success, false, 'nothing to change');
+  await recordSnappPaySettlement({ saleIds: [paidOut.saleId], accountId: s.saman.id, receivedAmount: NET, expectedAmount: NET });
+
+  await sell(s, 1, PRICE);
+  await sell(s, 2, 2 * PRICE);
+  const partly = await prisma.order.findFirstOrThrow({ orderBy: { number: 'desc' }, include: { items: true } });
+  const back = await returnOrderItem(null, form({ orderId: partly.id, orderItemId: partly.items[0].id, quantity: '1', accountId: s.till.id, warehouseId: s.store.id }));
+  assert.equal(back.success, true, back.message);
+
+  await setRates(10);
+  const before = await getSnappPayOverview();
+  assert.deepEqual(before.pending.map((sale) => [sale.net, sale.netAtSettings]), [[NET, 9_790_000], [NET, 9_790_000]]);
+  setTestRole('SALES');
+  assert.equal((await applySnappPayRates()).success, false);
+  setTestRole('ADMIN');
+  const result = await applySnappPayRates();
+  assert.equal(result.success, true, result.message);
+
+  const after = await getSnappPayOverview();
+  assert.deepEqual(after.pending.map((sale) => [sale.net, sale.netAtSettings, sale.commission, sale.commissionVat, sale.vat]), [
+    [9_790_000, null, 1_100_000, 110_000, 1_000_000],
+    [9_790_000, null, 1_100_000, 110_000, 1_000_000],
+  ]);
+  assert.equal(after.balance, 2 * 9_790_000);
+  assert.equal(after.adjustments.length, 0);
+  assert.equal(Number((await prisma.snappPaySale.findUniqueOrThrow({ where: { id: paidOut.saleId } })).commissionAmount), 1_210_000);
+  assert.equal(Number((await prisma.order.findUniqueOrThrow({ where: { id: partly.id } })).totalAmount), PRICE);
+  await assertInvariants();
+
+  // No VAT on the commission: its row goes, and comes back with the rate.
+  await setRates(11, 0);
+  assert.equal((await applySnappPayRates()).success, true);
+  assert.equal((await getSnappPayOverview()).balance, 2 * 9_790_000);
+  await assertInvariants();
+  await setRates(10);
+  assert.equal((await applySnappPayRates()).success, true);
+  assert.equal((await getSnappPayOverview()).balance, 2 * 9_790_000);
   await assertInvariants();
 });

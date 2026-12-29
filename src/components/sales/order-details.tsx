@@ -20,6 +20,7 @@ import { InvoiceGenerator } from './invoice-generator';
 import { ReturnItemDialog } from './return-item-dialog';
 import { ExchangeItemDialog } from './exchange-item-dialog';
 import { SnappPayCorrectionDialog } from './snapppay-correction-dialog';
+import { SnappPayTrackingCode } from './snapppay-tracking-code';
 import { SiteOrderCard, type SiteRefundRow } from './site-order-card';
 
 type Customer = {
@@ -459,8 +460,8 @@ export function OrderDetails({ order, accounts, warehouses, returns = [], exchan
                 <div className="pt-2 border-t space-y-1 text-sm">
                   <div className="text-muted-foreground">
                     اسنپ‌پی — {order.snappPay.installments.toLocaleString('fa-IR')} قسط
-                    {order.snappPay.trackingCode ? ` · کد پیگیری ${order.snappPay.trackingCode}` : ''}
                   </div>
+                  <SnappPayTrackingCode orderId={order.id} code={order.snappPay.trackingCode} canEdit={can(role, 'finance.manage')} />
                   <div className="flex justify-between">
                     <span className="text-muted-foreground">سهم اسنپ‌پی از مبلغ کالا:</span>
                     <span className="tabular-nums">{order.snappPay.baseAmount.toLocaleString('fa-IR')}</span>

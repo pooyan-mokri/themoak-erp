@@ -229,7 +229,7 @@ async function shop(options: { goodsId?: string | null; moadian?: Partial<Moadia
   const customer = await prisma.customer.create({ data: { name: 'سارا' } });
   const saman = await openAccount('بانک سامان');
   const till = await openAccount('صندوق', { type: 'CASH' });
-  const snapp = await saveSnappPaySettings({ ...SNAPPPAY_DEFAULTS, customerPaysFee: false, ...options.snapp, enabled: true, settlementAccountId: saman.id });
+  const snapp = await saveSnappPaySettings({ ...SNAPPPAY_DEFAULTS, commissionRate: 11, customerPaysFee: false, ...options.snapp, enabled: true, settlementAccountId: saman.id });
   assert.equal(snapp.success, true, snapp.message);
   const cert = await saveMoadianCredentialsAction({ certificate: certificatePem, privateKey: privateKeyPem });
   assert.equal(cert.success, true, cert.message);

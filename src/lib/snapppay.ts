@@ -18,9 +18,9 @@ import {
  * with Snapp Pay is paid in full for the customer, and the money is owed by
  * Snapp Pay until its deposit comes in.
  *
- * Snapp Pay deducts its commission (commissionRate, 11%) and the VAT on it
- * (commissionVatRate, 10% of the commission) from all it charged: 12.1% at
- * the defaults. Amounts, for the share of the price paid with Snapp Pay
+ * Snapp Pay deducts its commission (commissionRate, 10%) and the VAT on it
+ * (commissionVatRate, 10% of the commission) from all it charged: 11% at the
+ * defaults, the rate its contract names, VAT included. Amounts, for the share of the price paid with Snapp Pay
  * («base», src/lib/snapppay-amounts.ts):
  *  - fee: those deductions passed on to the customer (customerPaysFee), so
  *    that the store keeps the base: base + fee is the price of the goods to
@@ -32,9 +32,6 @@ import {
  *  - commission and its VAT on charged; the commission's VAT is an input VAT
  *    credit for us.
  *  - net = charged − commission − its VAT: what Snapp Pay deposits.
- *  For 28,000,000 with the fee passed on: fee 4,298,997, VAT 3,229,900,
- *  charged 35,528,897, commission 3,908,179, its VAT 390,818, net
- *  31,229,900, which less the VAT owed is the 28,000,000.
  *
  * In the books, at the sale, five rows on the Snapp Pay account (type
  * SNAPPPAY, «طلب از اسنپ‌پی»), all carrying the order: the sale's base as an
@@ -165,6 +162,11 @@ async function writeRows(
   return ids;
 }
 
+/** How a sale's ledger rows name it: its order, and its Snapp Pay tracking code when there is one. */
+export function snappPayRef(orderNumber: number, trackingCode?: string | null): string {
+  return `سفارش #${orderNumber}${trackingCode ? ` - کد پیگیری ${trackingCode}` : ''}`;
+}
+
 /**
  * Books the share `base` of an order the customer paid with Snapp Pay: the
  * rows (above) and its SnappPaySale. With `charged`, the total the cashier
@@ -191,7 +193,7 @@ export async function bookSnappPaySale(
     throw new Error(SNAPPPAY_CHARGED_MISMATCH);
   }
   const accountId = await ensureSnappPayAccount(tx);
-  const ref = `سفارش #${order.number}${input.trackingCode ? ` - کد پیگیری ${input.trackingCode}` : ''}`;
+  const ref = snappPayRef(order.number, input.trackingCode);
   const ids = await writeRows(
     tx,
     accountId,
