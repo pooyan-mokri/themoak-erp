@@ -11,6 +11,7 @@ import { logActivity } from '@/lib/activity-log';
 import { bankCheckLock } from '@/lib/bank-check-lock';
 import { DUPLICATE_REQUEST_MESSAGE, isDuplicateRequest, readRequestId } from '@/lib/request-id';
 import { INVALID_RECEIPT_MESSAGE, readReceiptRef } from '@/lib/receipt-ref';
+import { toLatinDigits } from '@/lib/digits';
 import { readEntryDate } from '@/lib/entry-date';
 import { syncInvoiceWithOrder } from '@/lib/sales-records';
 import {
@@ -28,6 +29,7 @@ import {
   jalaliMonthKey,
   readSnappPaySettings,
   snappPayNetByOrder,
+  snappPayRef,
   snappPayView,
   type SnappPaySettings,
 } from '@/lib/snapppay';
@@ -649,6 +651,53 @@ export async function correctSnappPayCharged(orderId: string, charged: number): 
   } catch (error) {
     console.error('Error correcting a Snapp Pay amount:', error);
     return { success: false, message: error instanceof Error ? error.message : 'خطا در اصلاح مبلغ اسنپ‌پی.' };
+  }
+}
+
+/**
+ * Sets the Snapp Pay tracking code of a sale typed wrong at the till, or clears
+ * it when `code` is empty, and names the new one in the sale's ledger rows. No
+ * money moves, so it works after a settlement or a return too. A code another
+ * standing order has is refused: one Snapp Pay payment is one sale.
+ */
+export async function updateSnappPayTrackingCode(orderId: string, code: string): Promise<Result> {
+  const denied = await checkPermission('finance.manage');
+  if (denied) return denied;
+  const next = toLatinDigits(String(code ?? '')).trim() || null;
+  if (next && next.length > 64) return { success: false, message: 'کد پیگیری بیش از ۶۴ نویسه است.' };
+  try {
+    const { number, before } = await prisma.$transaction(async (tx: any) => {
+      // One at a time, so two orders cannot take the same code together.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('snapppay-tracking-code'))`;
+      const order = await tx.order.findUnique({ where: { id: orderId }, select: { number: true, snappPay: { select: { id: true, trackingCode: true } } } });
+      if (!order?.snappPay) throw new Error('این سفارش پرداخت اسنپ‌پی ندارد.');
+      const before = (order.snappPay.trackingCode as string | null) || null;
+      if (next === before) throw new Error('این کد همان است که ثبت شده.');
+      if (next) {
+        const other = await tx.snappPaySale.findFirst({
+          where: { trackingCode: next, orderId: { not: orderId }, order: { status: { not: 'CANCELLED' } } },
+          select: { order: { select: { number: true } } },
+        });
+        if (other) throw new Error(`این کد پیگیری برای سفارش #${other.order.number} ثبت شده است.`);
+      }
+      await tx.snappPaySale.update({ where: { id: order.snappPay.id }, data: { trackingCode: next } });
+      const from = snappPayRef(order.number, before);
+      const to = snappPayRef(order.number, next);
+      const accountId = await ensureSnappPayAccount(tx);
+      const rows = await tx.transaction.findMany({ where: { orderId, accountId, description: { contains: from } }, select: { id: true, description: true } });
+      for (const row of rows) {
+        await tx.transaction.update({ where: { id: row.id }, data: { description: row.description.replace(from, () => to) } });
+      }
+      return { number: order.number as number, before };
+    });
+    const session = await auth();
+    await logActivity(session?.user?.id, 'UPDATE_SNAPPPAY_TRACKING_CODE', `کد پیگیری اسنپ‌پی سفارش #${number}: ${before ?? '—'} → ${next ?? '—'}`);
+    revalidatePath(`/dashboard/sales/history/${orderId}`);
+    revalidatePath('/dashboard/accounting/snapppay');
+    return { success: true, message: next ? `کد پیگیری سفارش #${number} به ${next} تغییر کرد.` : `کد پیگیری سفارش #${number} پاک شد.` };
+  } catch (error) {
+    console.error('Error updating a Snapp Pay tracking code:', error);
+    return { success: false, message: error instanceof Error ? error.message : 'خطا در ویرایش کد پیگیری.' };
   }
 }
 

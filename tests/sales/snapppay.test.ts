@@ -10,6 +10,7 @@ import { getProfitAndLoss } from '@/actions/reporting';
 import { getBalanceSheet } from '@/actions/reports';
 import {
   correctSnappPayCharged,
+  updateSnappPayTrackingCode,
   getSnappPayOverview,
   getSnappPayVatReport,
   recordSnappPaySettlement,
@@ -558,5 +559,51 @@ test('no correction once Snapp Pay has paid it out, after a return, or without t
   assert.equal((await correctSnappPayCharged(other.id, 10_000_000)).success, false);
   setTestRole('ADMIN');
   assert.equal(Number((await prisma.snappPaySale.findUniqueOrThrow({ where: { orderId: other.id } })).baseAmount), 9_000_000);
+  await assertInvariants();
+});
+
+// ------------------------------------------------------------ the tracking code
+
+test('a wrong tracking code is replaced on the sale and in its ledger rows, and no money moves', async () => {
+  const s = await shop();
+  await sell(s, 1, PRICE, { snappPayTrackingCode: '55458197' });
+  await sell(s, 1, PRICE, { snappPayTrackingCode: '55458197' });
+  const [first, second] = await prisma.order.findMany({ orderBy: { number: 'asc' } });
+  const codes = async (orderId: string): Promise<string[]> =>
+    (await prisma.transaction.findMany({ where: { orderId, account: { type: 'SNAPPPAY' } } })).map((row: any) => row.description ?? '');
+  const balance = Number((await snappAccount()).balance);
+
+  const result = await updateSnappPayTrackingCode(second.id, ' ۹۲۴۷۸۳۱۶ ');
+  assert.equal(result.success, true, result.message);
+  assert.equal((await prisma.snappPaySale.findUniqueOrThrow({ where: { orderId: second.id } })).trackingCode, '92478316');
+  const rows = await codes(second.id);
+  assert.equal(rows.length, 4);
+  assert.ok(rows.every((text) => text.includes('کد پیگیری 92478316') && !text.includes('55458197')));
+  assert.ok((await codes(first.id)).every((text) => text.includes('55458197')));
+  assert.equal(Number((await snappAccount()).balance), balance);
+
+  // Another order's code, the same code, and a role without the permission are refused.
+  assert.match((await updateSnappPayTrackingCode(second.id, '55458197')).message, new RegExp(`#${first.number}`));
+  assert.equal((await updateSnappPayTrackingCode(second.id, '92478316')).success, false);
+  setTestRole('SALES');
+  assert.equal((await updateSnappPayTrackingCode(second.id, '1')).success, false);
+  setTestRole('ADMIN');
+
+  // Cleared, then given again.
+  assert.equal((await updateSnappPayTrackingCode(second.id, '')).success, true);
+  assert.ok((await codes(second.id)).every((text) => !text.includes('کد پیگیری')));
+  assert.equal((await updateSnappPayTrackingCode(second.id, '92478316')).success, true);
+  assert.ok((await codes(second.id)).every((text) => text.includes(`سفارش #${second.number} - کد پیگیری 92478316`)));
+  await assertInvariants();
+});
+
+test('the tracking code can still be corrected once Snapp Pay has paid the sale out', async () => {
+  const s = await shop();
+  await sell(s, 1, PRICE);
+  const [sale] = (await getSnappPayOverview()).pending;
+  const deposit = await recordSnappPaySettlement({ saleIds: [sale.saleId], accountId: s.saman.id, receivedAmount: sale.net, expectedAmount: sale.net });
+  assert.equal(deposit.success, true, deposit.message);
+  assert.equal((await updateSnappPayTrackingCode(sale.orderId, '92478316')).success, true);
+  assert.equal((await getSnappPayOverview()).balance, 0);
   await assertInvariants();
 });

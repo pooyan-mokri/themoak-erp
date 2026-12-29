@@ -165,6 +165,11 @@ async function writeRows(
   return ids;
 }
 
+/** How a sale's ledger rows name it: its order, and its Snapp Pay tracking code when there is one. */
+export function snappPayRef(orderNumber: number, trackingCode?: string | null): string {
+  return `سفارش #${orderNumber}${trackingCode ? ` - کد پیگیری ${trackingCode}` : ''}`;
+}
+
 /**
  * Books the share `base` of an order the customer paid with Snapp Pay: the
  * rows (above) and its SnappPaySale. With `charged`, the total the cashier
@@ -191,7 +196,7 @@ export async function bookSnappPaySale(
     throw new Error(SNAPPPAY_CHARGED_MISMATCH);
   }
   const accountId = await ensureSnappPayAccount(tx);
-  const ref = `سفارش #${order.number}${input.trackingCode ? ` - کد پیگیری ${input.trackingCode}` : ''}`;
+  const ref = snappPayRef(order.number, input.trackingCode);
   const ids = await writeRows(
     tx,
     accountId,
